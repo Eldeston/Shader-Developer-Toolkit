@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
-import { parseArgs, loadPackConfig, resolvePackConfigPath, TOOL_DIR } from './lib/pack-config.mjs';
+import { parseArgs, loadPackConfig, resolvePackConfigPath, inspectPackArchitecture, TOOL_DIR } from './lib/pack-config.mjs';
 import { getSpecCapabilities } from './lib/glsl-spec.mjs';
 import { runValidation } from './validate-pack.mjs';
 
@@ -1080,6 +1080,11 @@ function renderDashboardHtml() {
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; box-shadow: var(--shadow); }
   /* Dashboard KPI Summary Strip */
   .dash-kpi-grid { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .setup-banner { grid-column: 1 / -1; margin-bottom: 0; border-left: 4px solid var(--accent); }
+  .setup-banner.lvl-warn { border-left-color: var(--warn); background: var(--warn-bg); }
+  .setup-banner.lvl-fail { border-left-color: var(--fail); background: var(--fail-bg); }
+  .setup-banner-list { margin: 8px 0 0; padding-left: 18px; font-size: 0.83rem; }
+  .setup-banner-list li { margin: 3px 0; }
   @media (max-width: 960px) { .dash-kpi-grid { grid-template-columns: 1fr; } }
   .kpi-card { margin-bottom: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; }
   .kpi-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
@@ -1293,6 +1298,7 @@ function renderDashboardHtml() {
 </section>
 
 <main id="diagView">
+  <div id="dashSetupBanner" class="card setup-banner hidden"></div>
   <div class="dash-kpi-grid">
     <div class="card kpi-card">
       <div class="kpi-head"><span>Pack Health</span><span id="dashHealthPill" class="pill pass">CHECKING</span></div>
@@ -2286,6 +2292,124 @@ async function loadGlslSpecInfo() {
       renderGlslSpecUI();
     }
   } catch { /* ignore */ }
+}
+
+let packSetupInfo = null;
+let packSetupDismissed = false;
+
+function renderPackSetupBanner() {
+  const el = document.getElementById('dashSetupBanner');
+  if (!el || !packSetupInfo) return;
+  const info = packSetupInfo;
+  const needsSetup = !info.hasShaders || !info.hasConfig;
+  const hasCompatWarn = info.status === 'incompatible' || info.status === 'partial';
+  if ((!needsSetup && !hasCompatWarn) || (packSetupDismissed && !needsSetup)) {
+    el.classList.add('hidden');
+    return;
+  }
+
+  el.classList.remove('hidden', 'lvl-warn', 'lvl-fail');
+  if (info.status === 'incompatible') el.classList.add('lvl-fail');
+  else if (hasCompatWarn) el.classList.add('lvl-warn');
+
+  let html = '';
+  if (!info.hasShaders && info.status === 'uninitialized') {
+    html += '<div class="sec-head">' +
+      '<span class="sec-title">New Shaderpack Setup — No <span class="mono">shaders/</span> Folder Found</span>' +
+      '<span class="pill warn">UNINITIALIZED</span>' +
+    '</div>' +
+    '<div class="sec-sum">Scaffold a ready-to-run Iris shaderpack skeleton and write <span class="mono">' + esc(info.recommendedConfigRel) + '</span> in one step (dry-run supported).</div>' +
+    '<div class="form-grid" style="grid-template-columns:1.2fr 1fr 1fr">' +
+      '<label class="field">Pack Name<input id="setup-name" placeholder="My Shaderpack"></label>' +
+      '<label class="field">Architecture Layout<select id="setup-layout"><option value="wrapper-main" selected>wrapper-main (Multi-dim SDV macro style)</option><option value="flat">flat (Standard Iris shaders/)</option></select></label>' +
+      '<label class="field">Base GLSL Spec<select id="setup-glsl"><option value="330 compatibility" selected>330 compatibility (macOS safe)</option><option value="410 compatibility">410 compatibility</option><option value="430 compatibility">430 compatibility (Compute)</option><option value="460 core">460 core (Modern)</option></select></label>' +
+    '</div>' +
+    '<div class="checks"><label><input type="checkbox" id="setup-skills" checked> Also install toolkit AI agent skills into <span class="mono">.agents/skills/</span> (--sync-agent-skills)</label></div>' +
+    '<div class="btn-row">' +
+      '<button type="button" onclick="execBannerInit(true, false)">Preview Scaffold (Dry Run)</button>' +
+      '<button type="button" class="applyBtn" onclick="execBannerInit(true, true)">Scaffold New Pack</button>' +
+    '</div>' +
+    '<pre id="setupBannerOut" class="console hidden" style="max-height:170px"></pre>';
+  } else {
+    const title = info.status === 'incompatible'
+      ? 'Incompatible Shaderpack Architecture Detected'
+      : (!info.hasConfig
+        ? ('Initialize Pack Configuration (<span class="mono">' + esc(info.recommendedConfigRel) + '</span>)')
+        : 'Architecture Compatibility Notice (Non-SDV Pipeline)');
+    const pillCls = info.status === 'incompatible' ? 'fail' : (hasCompatWarn ? 'warn' : 'pass');
+    const pillTxt = info.status === 'incompatible' ? 'INCOMPATIBLE' : (hasCompatWarn ? 'PARTIAL COMPAT' : 'SETUP RECOMMENDED');
+    html += '<div class="sec-head">' +
+      '<span class="sec-title">' + title + '</span>' +
+      '<div class="controls">' +
+        '<span class="pill ' + pillCls + '">' + pillTxt + '</span>' +
+        (!needsSetup ? '<button type="button" id="setupDismissBtn" style="padding:2px 8px;font-size:0.74rem">Dismiss</button>' : '') +
+      '</div>' +
+    '</div>';
+
+    if (info.hasShaders && !info.hasConfig) {
+      html += '<div class="sec-sum">Auto-detected <strong class="mono">' + esc(info.detectedLayout || 'flat') + '</strong> layout on <strong class="mono">GLSL ' + esc(info.glslVersion || '330 compatibility') + '</strong>' + (info.worldCount ? (' (' + info.worldCount + ' world folders)') : '') + '. Save <span class="mono">' + esc(info.recommendedConfigRel) + '</span> to lock in presets and mod overrides.</div>';
+    }
+    if (info.warnings && info.warnings.length > 0) {
+      html += '<div class="sec-sum" style="color:var(--text);font-weight:600;margin-top:6px">The toolkit will not attempt to alter or convert your shaderpack structure:</div>';
+      html += '<ul class="setup-banner-list">' + info.warnings.map((w) => '<li>' + esc(w.message) + '</li>').join('') + '</ul>';
+    }
+    if (hasCompatWarn && (info.compatibleFeatures?.length || info.incompatibleFeatures?.length)) {
+      html += '<div class="meta" style="margin-top:8px;flex-direction:column;gap:4px">';
+      if (info.compatibleFeatures?.length) html += '<div><strong>Safe to use:</strong> ' + esc(info.compatibleFeatures.join(' · ')) + '</div>';
+      if (info.incompatibleFeatures?.length) html += '<div><strong>Not applicable / avoid:</strong> ' + esc(info.incompatibleFeatures.join(' · ')) + '</div>';
+      html += '</div>';
+    }
+    if (info.hasShaders && !info.hasConfig && info.status !== 'incompatible') {
+      html += '<div class="checks"><label><input type="checkbox" id="setup-skills"> Also install toolkit AI agent skills into <span class="mono">.agents/skills/</span></label></div>' +
+        '<div class="btn-row">' +
+          '<button type="button" onclick="execBannerInit(false, false)">Preview Auto-Detect (Dry Run)</button>' +
+          '<button type="button" class="applyBtn" onclick="execBannerInit(false, true)">Initialize ' + esc(info.recommendedConfigRel) + '</button>' +
+        '</div>' +
+        '<pre id="setupBannerOut" class="console hidden" style="max-height:170px"></pre>';
+    }
+  }
+  el.innerHTML = html;
+  const disBtn = document.getElementById('setupDismissBtn');
+  if (disBtn) disBtn.addEventListener('click', () => { packSetupDismissed = true; renderPackSetupBanner(); });
+}
+
+async function loadPackSetup() {
+  try {
+    const res = await fetch('/api/pack-setup');
+    if (res.ok) {
+      packSetupInfo = await res.json();
+      renderPackSetupBanner();
+    }
+  } catch { /* ignore */ }
+}
+
+async function execBannerInit(isScaffold, apply) {
+  const args = [];
+  if (isScaffold) {
+    args.push('--scaffold', '--layout', val('setup-layout') || 'wrapper-main', '--glsl', val('setup-glsl') || '330 compatibility');
+    if (val('setup-name')) args.push('--name', val('setup-name'));
+  }
+  if (chk('setup-skills')) args.push('--sync-agent-skills');
+  if (apply) args.push('--apply');
+  const q = (s) => (/[\\s"]/.test(s) ? '"' + s.replace(/"/g, '\\\\"') + '"' : s);
+  const cmdStr = 'node tools/init-pack.mjs' + (args.length ? ' ' + args.map(q).join(' ') : '');
+  if (apply && !window.confirm('Run setup and write files to disk?\\n\\n' + cmdStr)) return;
+  const outEl = document.getElementById('setupBannerOut');
+  if (outEl) { outEl.classList.remove('hidden'); outEl.textContent = '$ ' + cmdStr + '\\nRunning...'; }
+  const res = await fetch('/api/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tool: 'init-pack.mjs', args }),
+  });
+  const data = await res.json();
+  if (outEl) {
+    outEl.textContent = '$ ' + cmdStr + '\\n\\n' + ([data.stdout, data.stderr, data.error].filter(Boolean).join('\\n') || '(no output)');
+  }
+  if (apply && data.ok) {
+    await loadPackSetup();
+    await loadGlslSpecInfo();
+    await fetch('/api/scan', { method: 'POST' });
+  }
 }
 
 async function execSetGlsl(apply) {
@@ -4277,6 +4401,7 @@ es.addEventListener('scan', (ev) => {
   const trigs = state.triggers || [];
   if (trigs.some((t) => t.includes('pack.config.json'))) {
     loadGlslSpecInfo();
+    loadPackSetup();
   }
   const langTouched = trigs.some((t) => t.includes('shaders.properties') || t.includes('lang/'));
   if (langTouched) {
@@ -4309,6 +4434,7 @@ fetch('/api/status').then((r) => r.json()).then((d) => { state = d; render(); })
 loadLangList(null, false);
 loadTermLogs();
 loadGlslSpecInfo();
+loadPackSetup();
 </script>
 </body>
 </html>`;
@@ -4420,6 +4546,11 @@ if (!NO_HTTP) {
         if (url.pathname === '/api/glsl-info' && req.method === 'GET') {
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
             res.end(JSON.stringify(getGlslSpecInfo()));
+            return;
+        }
+        if (url.pathname === '/api/pack-setup' && req.method === 'GET') {
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify(inspectPackArchitecture(ROOT)));
             return;
         }
         if (url.pathname === '/api/logs/clear' && req.method === 'POST') {

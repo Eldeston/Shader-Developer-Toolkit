@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { isWorldWrapperFile, loadPackConfig } from './lib/pack-config.mjs';
+import { isWorldWrapperFile, loadPackConfig, inspectPackArchitecture } from './lib/pack-config.mjs';
 
 function walkFiles(dir, filterFn = () => true) {
     const out = [];
@@ -138,7 +138,18 @@ export function runValidation(options = {}) {
             .sort();
     }
 
-    if (!docsOnly) {
+    const arch = inspectPackArchitecture(ROOT);
+
+    if (!docsOnly && !arch.hasShaders) {
+        beginSection('includes', '1. Shaderpack Setup & Architecture');
+        if (arch.status === 'incompatible') {
+            for (const w of arch.warnings) err(w.message, null, null);
+            endSection('Incompatible shaderpack format detected (not an Iris/OptiFine shaders/ layout).');
+        } else {
+            warn('No shaders/ directory found yet. Run "node tools/init-pack.mjs --scaffold --apply" (or use the Dashboard Setup Banner) to scaffold a new shaderpack.', null, null);
+            endSection('Uninitialized workspace (no shaders/ folder yet).');
+        }
+    } else if (!docsOnly) {
         // Single directory walk collects all files in shaders/ and populates existsCache (0 syscalls for #include hits!)
         const allShaderDirFiles = walkFiles(SHADERS);
         const shaderFiles = [];
@@ -250,7 +261,9 @@ export function runValidation(options = {}) {
         const refWorld = cfg.referenceWorld && worldDirs.includes(cfg.referenceWorld) ? cfg.referenceWorld : worldDirs[0];
         let refWrapperCount = 0;
 
-        if (refWorld) {
+        if (worldDirs.length > 0 && !arch.usesSdvWrapperMain) {
+            warn('Non-SDV multi-dimension architecture detected (missing main/, world.glsl, or lib/dimension/worldResolver.glsl). Skipped SDV wrapper-parity checks; do not run sync-worlds.mjs or sync-dim-options.mjs on this pack.', 'shaders', null);
+        } else if (refWorld) {
             const refDir = path.join(SHADERS, refWorld);
             const refWrappers = fs.readdirSync(refDir).filter((f) => isWorldWrapperFile(f, extraExts)).sort();
             refWrapperCount = refWrappers.length;
@@ -711,6 +724,7 @@ export function runValidation(options = {}) {
         ok: totalErrors === 0,
         errorCount: totalErrors,
         warningCount: totalWarnings,
+        architecture: arch,
         sections,
     };
 

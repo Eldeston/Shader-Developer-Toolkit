@@ -12,7 +12,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArgs, TOOL_DIR } from './lib/pack-config.mjs';
+import { parseArgs, TOOL_DIR, inspectPackArchitecture } from './lib/pack-config.mjs';
 
 const { flags } = parseArgs(process.argv.slice(2));
 
@@ -273,7 +273,21 @@ console.log(`  glslVersion    : ${glslVersion}`);
 console.log(`  trailingNewline: ${trailingNewline}`);
 console.log(`  detectedMods   : ${detectedMods.size ? [...detectedMods].join(', ') : '(none — vanilla Iris presets)'}`);
 console.log(`  presets        : ${programPresets.map((p) => p.name).join(', ')}`);
-console.log(`  target config  : tools/pack.config.json`);
+console.log(`  target config  : ${configRel}`);
+
+const archCheck = inspectPackArchitecture(ROOT, flags);
+if (!scaffold && archCheck.warnings.length > 0) {
+    console.log(`\nArchitecture Compatibility (${archCheck.status.toUpperCase()}) — toolkit will NOT alter your shaderpack layout:`);
+    for (const w of archCheck.warnings) {
+        console.log(`  [${w.severity === 'fail' ? 'INCOMPATIBLE' : 'COMPAT WARN'}] ${w.message}`);
+    }
+    if (archCheck.compatibleFeatures.length > 0) {
+        console.log(`  Safe to use    : ${archCheck.compatibleFeatures.join('; ')}`);
+    }
+    if (archCheck.incompatibleFeatures.length > 0) {
+        console.log(`  Not applicable : ${archCheck.incompatibleFeatures.join('; ')}`);
+    }
+}
 
 const scaffoldFiles = [];
 if (scaffold) {
