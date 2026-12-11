@@ -5,6 +5,16 @@
 - **Zero external dependencies**: Use Node.js built-in modules only (`node:fs`, `node:path`, `node:http`, `node:child_process`, `node:url`). Never add `package.json` runtime dependencies.
 - **Dry-run by default**: Every mutating CLI script (`init-pack.mjs`, `set-glsl.mjs`, `shift-programs.mjs`, `create-program.mjs`, `create-option.mjs`, `manage-screens.mjs`, `sync-worlds.mjs`, `sync-dim-options.mjs`, `shift-ids.mjs`, `sync-lang.mjs`) previews changes without touching disk unless `--apply` is explicitly passed.
 - **Pack-agnostic**: Never hardcode any specific shaderpack's dimension names, option names, or presets inside JS code; read configuration dynamically from `pack.config.json` (at shaderpack root or `tools/pack.config.json`).
+- **License**: Released under the MIT License (`LICENSE`).
+
+## Documentation Map
+- `README.md` — Concise entry hub, Quick Start, License & Attribution (Luna5ama's `shadesmith` and `Alpha-Piscium`).
+- `.docs/ARCHITECTURE.md` — `wrapper-main` vs `flat` layouts, `pack.config.json`, resolver macros, and read-only compatibility detection (`inspectPackArchitecture`).
+- `.docs/DASHBOARD.md` — Live verification server (`dev-server.mjs`), 4 browser workspaces, drag-and-drop Menu Editor, HTTP/SSE API, and runtime guards.
+- `.docs/CLI.md` — Complete CLI reference & cookbook for all 13 scripts, value formula generators, and `1`–`3` column Iris screens.
+- `.docs/GLSL_SPEC.md` — GLSL specification manager (`set-glsl.mjs`), stage minimum guards, per-program GLSL overrides, and linked-stage `#version` parity.
+- `.docs/TRANSLATING.md` — Step-by-step community Translator Guide (browser **Translator** workspace, Overworld patching, `§` colors, `.i`/`.b` subversions, and CLI).
+- `.docs/SETUP.md` — `git submodule` / `git subtree` / external clone setup, VS Code initialization, bundled AI agent skills (`--sync-agent-skills`), and safety guards.
 
 ## Architecture & Key Files
 - `dev-server.mjs` — Live file watcher + offline HTTP/SSE browser dashboard (`http://127.0.0.1:4747`) with 4 workspaces: **Dashboard**, **Menu & Settings** (drag-and-drop **Layout Editor** + **Preview Only** switch + tabbed Screens / Global Setting / Dim Option inspector), **Translator** (Overworld-authoritative missing/format helper + interactive Iris Menu Preview), and **Other Tools** (Programs, GLSL Spec, Dimensions, Block & Entity IDs, Release & Audits + persistent Live Terminal Log).
