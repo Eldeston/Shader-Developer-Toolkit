@@ -10,19 +10,19 @@
  *
  * Examples:
  *   # Insert 2 new composite passes at the BEGINNING (shifts composite..composite14 -> composite2..composite16)
- *   node tools/shift-programs.mjs --stage composite --at 0 --count 2 --create
+ *   node tools/pipeline/shift-programs.mjs --stage composite --at 0 --count 2 --create
  *
  *   # Insert 2 new composite passes in the MIDDLE at composite4 (shifts composite4..14 -> composite6..16)
- *   node tools/shift-programs.mjs --stage composite --at 4 --count 2 --create
+ *   node tools/pipeline/shift-programs.mjs --stage composite --at 4 --count 2 --create
  *
  *   # Append 2 new composite passes at the END (creates composite15, composite16; no shifts)
- *   node tools/shift-programs.mjs --stage composite --at end --count 2 --create
+ *   node tools/pipeline/shift-programs.mjs --stage composite --at end --count 2 --create
  *
  *   # Close a 1-pass gap by shifting composite6..14 down by 1 -> composite5..13
- *   node tools/shift-programs.mjs --stage composite --from 6 --by -1
+ *   node tools/pipeline/shift-programs.mjs --stage composite --from 6 --by -1
  *
  *   # Works on any Iris pack with custom GLSL version or flat layout:
- *   node tools/shift-programs.mjs --stage composite --at 2 --count 2 --create --glsl "460 compatibility" --stages csh
+ *   node tools/pipeline/shift-programs.mjs --stage composite --at 2 --count 2 --create --glsl "460 compatibility" --stages csh
  */
 
 import fs from 'node:fs';
@@ -38,13 +38,13 @@ import {
     renderMainSource,
     renderFlatStageSource,
     resolveGlslForProgram,
-} from './lib/pack-config.mjs';
+} from '../lib/pack-config.mjs';
 
 const { flags } = parseArgs(process.argv.slice(2));
 
 if (flags.help || flags.h) {
     console.log(`Usage:
-  node tools/shift-programs.mjs --stage <composite|deferred|prepare|begin|setup|shadowcomp> [options]
+  node tools/pipeline/shift-programs.mjs --stage <composite|deferred|prepare|begin|setup|shadowcomp> [options]
 
 Insert mode (shift forward and open N empty slots):
   --at <0|N|end>       Slot index to insert at (0 = beginning, N = middle, end = append after last)
@@ -329,5 +329,5 @@ if (renameMap.size > 0 && fs.existsSync(docsDir)) {
 if (!apply) {
     console.log('\n[DRY RUN] No files were modified. Re-run with --apply to execute.');
 } else {
-    console.log('\nDone. Run "node tools/validate-pack.mjs" to verify includes, wrappers, and contracts.');
+    console.log('\nDone. Run "node tools/pack/validate-pack.mjs" to verify includes, wrappers, and contracts.');
 }

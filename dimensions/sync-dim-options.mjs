@@ -5,16 +5,17 @@
  * Dynamically discovers every shaders/world-X/world.glsl folder on disk (no hardcoded world list!).
  *
  * Usage:
- *   node tools/sync-dim-options.mjs --audit
- *   node tools/sync-dim-options.mjs --add-option MY_FLAG --subscreen FLAGS --values "0 1" --default 0 --label "My flag" --comment "Enables my feature in {dim}." [--apply]
- *   node tools/sync-dim-options.mjs --add-option FOG_HEIGHT --subscreen BASIC --start 0.00 --end 1.00 --step 0.05 --default 0.50 --slider --label "Fog height" --comment "Fog height in {dim}." [--apply]
- *   node tools/sync-dim-options.mjs --add-option STAR_SCALE --subscreen BASIC --formula "pow(2, i)" --start-i 0 --count 5 --default 1 --slider --label "Star scale" [--apply]
- *   node tools/sync-dim-options.mjs --scaffold-option MY_FLAG ...   # Print copy-paste snippets only
+ *   node tools/dimensions/sync-dim-options.mjs --audit
+ *   node tools/dimensions/sync-dim-options.mjs --add-option MY_FLAG --subscreen FLAGS --values "0 1" --default 0 --label "My flag" --comment "Enables my feature in {dim}." [--apply]
+ *   node tools/dimensions/sync-dim-options.mjs --add-option FOG_HEIGHT --subscreen BASIC --start 0.00 --end 1.00 --step 0.05 --default 0.50 --slider --label "Fog height" --comment "Fog height in {dim}." [--apply]
+ *   node tools/dimensions/sync-dim-options.mjs --add-option STAR_SCALE --subscreen BASIC --formula "pow(2, i)" --start-i 0 --count 5 --default 1 --slider --label "Star scale" [--apply]
+ *   node tools/dimensions/sync-dim-options.mjs --scaffold-option MY_FLAG ...   # Print copy-paste snippets only
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArgs, loadPackConfig } from './lib/pack-config.mjs';
+import { parseArgs, loadPackConfig } from '../lib/pack-config.mjs';
+import { encodeLangValue } from '../lib/mc-format.mjs';
 import {
     detectEol,
     generateOptionValues,
@@ -23,15 +24,15 @@ import {
     insertIntoPropsScreen,
     appendToSliders,
     insertIntoLangScreen,
-} from './lib/option-utils.mjs';
+} from '../lib/option-utils.mjs';
 
 const { flags } = parseArgs(process.argv.slice(2));
 
 if (flags.help || flags.h) {
     console.log(`Usage:
-  node tools/sync-dim-options.mjs --audit
-  node tools/sync-dim-options.mjs --add-option <SUFFIX> [options] [--apply]
-  node tools/sync-dim-options.mjs --scaffold-option <SUFFIX> [options]
+  node tools/dimensions/sync-dim-options.mjs --audit
+  node tools/dimensions/sync-dim-options.mjs --add-option <SUFFIX> [options] [--apply]
+  node tools/dimensions/sync-dim-options.mjs --scaffold-option <SUFFIX> [options]
 
 Value Modes (default: 0 1 flag):
   --values "0 1 2"                                Explicit discrete values
@@ -263,7 +264,7 @@ if (flags['add-option']) {
         }
         const entries = [
             `option.${optSym} = ${spec.label}`,
-            `option.${optSym}.comment = ${spec.comment.replace(/\{dim\}/g, d.dimName)}`,
+            `option.${optSym}.comment = ${encodeLangValue(spec.comment.replace(/\{dim\}/g, d.dimName), '    ', langEol)}`,
         ];
         if (spec.prefix !== null) entries.push(`prefix.${optSym} = ${spec.prefix}`);
         if (spec.suffixTxt !== null) entries.push(`suffix.${optSym} = ${spec.suffixTxt}`);
@@ -295,7 +296,7 @@ if (flags['add-option']) {
     for (const w of worldWrites) fs.writeFileSync(w.d.wgPath, w.nextWg, 'utf8');
     fs.writeFileSync(propsPath, nextProps, 'utf8');
     fs.writeFileSync(langPath, nextLang, 'utf8');
-    console.log(`\nCreated per-dimension option WORLD_${spec.suffix} across ${dimMeta.length} dimensions! Run "node tools/validate-pack.mjs" to verify.`);
+    console.log(`\nCreated per-dimension option WORLD_${spec.suffix} across ${dimMeta.length} dimensions! Run "node tools/pack/validate-pack.mjs" to verify.`);
     process.exit(0);
 }
 

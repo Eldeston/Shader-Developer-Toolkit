@@ -19,9 +19,11 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
-import { parseArgs, loadPackConfig, resolvePackConfigPath, inspectPackArchitecture, TOOL_DIR } from './lib/pack-config.mjs';
+import { parseArgs, loadPackConfig, resolvePackConfigPath, inspectPackArchitecture, TOOL_DIR, TOOLKIT_VERSION } from './lib/pack-config.mjs';
 import { getSpecCapabilities } from './lib/glsl-spec.mjs';
-import { runValidation } from './validate-pack.mjs';
+import { MC_COLORS, MC_FORMATS, encodeLangValue, parseLangEntriesMultiline } from './lib/mc-format.mjs';
+import { inspectOption } from './menus/edit-option.mjs';
+import { runValidation } from './pack/validate-pack.mjs';
 
 const { flags } = parseArgs(process.argv.slice(2));
 
@@ -129,7 +131,7 @@ function runSafeAutoFix() {
             }
         }
         if (!disabledChecks.has('worlds')) {
-            const syncScript = path.join(ROOT, 'tools', 'sync-worlds.mjs');
+            const syncScript = path.join(TOOL_DIR, 'dimensions', 'sync-worlds.mjs');
             if (fs.existsSync(syncScript)) {
                 try {
                     execFileSync(process.execPath, [syncScript, '--check'], { cwd: ROOT, stdio: 'ignore', timeout: 10000 });
@@ -329,20 +331,26 @@ if (NO_HTTP) {
     console.log('\nTerminal watch mode active (Ctrl+C to stop)\n');
 }
 
-const ALLOWED_TOOLS = new Set([
-    'init-pack.mjs',
-    'validate-pack.mjs',
-    'shift-programs.mjs',
-    'create-program.mjs',
-    'create-option.mjs',
-    'manage-screens.mjs',
-    'set-glsl.mjs',
-    'sync-worlds.mjs',
-    'shift-ids.mjs',
-    'sync-dim-options.mjs',
-    'sync-lang.mjs',
-    'package-release.mjs',
-]);
+const TOOL_PATHS = [
+    'pack/init-pack.mjs',
+    'pack/validate-pack.mjs',
+    'pack/package-release.mjs',
+    'pipeline/create-program.mjs',
+    'pipeline/shift-programs.mjs',
+    'pipeline/set-glsl.mjs',
+    'pipeline/shift-ids.mjs',
+    'menus/create-option.mjs',
+    'menus/edit-option.mjs',
+    'menus/manage-screens.mjs',
+    'dimensions/sync-worlds.mjs',
+    'dimensions/sync-dim-options.mjs',
+    'localization/sync-lang.mjs',
+];
+const ALLOWED_TOOLS = new Map();
+for (const rel of TOOL_PATHS) {
+    ALLOWED_TOOLS.set(rel, rel);
+    ALLOWED_TOOLS.set(path.posix.basename(rel), rel);
+}
 
 function readJsonBody(req, maxBytes = 32768) {
     return new Promise((resolve, reject) => {
@@ -378,7 +386,8 @@ function runToolScript(tool, rawArgs) {
             reject(new Error(`Another tool is already running (${activeToolCmd}). Wait for it to finish first.`));
             return;
         }
-        if (!ALLOWED_TOOLS.has(tool)) {
+        const resolvedTool = ALLOWED_TOOLS.get(tool);
+        if (!resolvedTool) {
             reject(new Error(`Tool not allowed: ${tool}`));
             return;
         }
@@ -387,13 +396,13 @@ function runToolScript(tool, rawArgs) {
             reject(new Error('Invalid argument list'));
             return;
         }
-        const scriptPath = path.join(TOOL_DIR, tool);
+        const scriptPath = path.join(TOOL_DIR, resolvedTool);
         if (!fs.existsSync(scriptPath)) {
             reject(new Error(`Script not found: ${scriptPath}`));
             return;
         }
         const started = Date.now();
-        const command = formatCmdDisplay(tool, args);
+        const command = formatCmdDisplay(resolvedTool, args);
         activeToolCmd = command;
         execFile(process.execPath, [scriptPath, ...args], { cwd: ROOT, timeout: 30000, maxBuffer: 2 * 1024 * 1024 }, (err, stdout, stderr) => {
             activeToolCmd = null;
@@ -416,28 +425,8 @@ function runToolScript(tool, rawArgs) {
 // Localization Studio Backend Helpers (shaders/lang/*.lang)
 // ============================================================================
 function parseLangSimple(filePath) {
-    const raw = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
-    const eol = raw.includes('\r\n') ? '\r\n' : '\n';
-    const lines = raw.split(/\r?\n/);
-    let format = null;
-    const entries = new Map();
-    let prevWasTodo = false;
-    for (let i = 0; i < lines.length; i++) {
-        const vm = lines[i].match(/^\s*##\s*Language\s+format\s+(v\d+(?:\.\d+)*(?:\.[ib])?)/i);
-        if (vm && !format) format = vm[1];
-        if (/^\s*#\s*TODO\b/i.test(lines[i])) {
-            prevWasTodo = true;
-            continue;
-        }
-        const km = lines[i].match(/^([ \t]*)([A-Za-z0-9_.-]+)\s*=(.*)$/);
-        if (km) {
-            entries.set(km[2], { indent: km[1], value: km[3].replace(/^ /, ''), line: i + 1, isTodo: prevWasTodo });
-            prevWasTodo = false;
-        } else if (lines[i].trim() !== '') {
-            prevWasTodo = false;
-        }
-    }
-    return { eol, lines, format, entries };
+    const raw = fs.readFileSync(filePath, 'utf8');
+    return parseLangEntriesMultiline(raw);
 }
 
 function checkColorTags(key, enVal, trVal) {
@@ -823,7 +812,7 @@ function saveLangUpdates(body) {
             blockedClonedCount++;
             continue;
         }
-        const cleanVal = String(v).replace(/[\r\n]+/g, ' ').trim();
+        const cleanVal = String(v).replace(/\r\n/g, '\n').trim();
         if (cleanVal === '') {
             merged.delete(k);
         } else {
@@ -845,7 +834,8 @@ function saveLangUpdates(body) {
 
     const outLines = [];
     let verWritten = false;
-    for (const line of src.lines) {
+    for (let i = 0; i < src.lines.length; i++) {
+        const line = src.lines[i];
         if (!verWritten && /^\s*##\s*Language\s+format\s+v\d+(?:\.\d+)*(?:\.[ib])?/i.test(line)) {
             outLines.push(`## Language format ${finalVer}`);
             verWritten = true;
@@ -857,9 +847,12 @@ function saveLangUpdates(body) {
             continue;
         }
         const [, indent, key] = km;
+        const srcEntry = src.entries.get(key);
+        const endIdx = srcEntry && srcEntry.endLine ? (srcEntry.endLine - 1) : i;
         if (merged.has(key)) {
-            outLines.push(`${indent}${key} = ${merged.get(key)}`);
+            outLines.push(`${indent}${key} = ${encodeLangValue(merged.get(key), indent, src.eol)}`);
         }
+        i = endIdx;
     }
 
     // Preserve any obsolete keys as commented footer unless pruneObsolete is set
@@ -867,7 +860,7 @@ function saveLangUpdates(body) {
         const obsolete = [...target.entries.keys()].filter((k) => !src.entries.has(k));
         if (obsolete.length > 0) {
             outLines.push('', '## [OBSOLETE KEYS — removed or renamed in en_US.lang; review and delete once migrated]');
-            for (const k of obsolete) outLines.push(`# ${k} = ${target.entries.get(k).value}`);
+            for (const k of obsolete) outLines.push(`# ${k} = ${String(target.entries.get(k).value).replace(/\r?\n/g, '\\n')}`);
         }
     }
 
@@ -1015,6 +1008,28 @@ function getPackReleaseDefaults() {
 function renderDashboardHtml() {
     const relMeta = getPackReleaseDefaults();
     const escAttr = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const mcLightCss = MC_COLORS.map((c) => `.mc-${c.code} { color: ${c.light}; }`).join(' ');
+    const mcDarkCss = MC_COLORS.map((c) => `.mc-${c.code} { color: ${c.dark}; }`).join(' ');
+    const mcPickerOptionsHtml = '<option value="">+ More &sect;...</option>'
+        + MC_COLORS.map((c) => `<option value="${c.code}">&sect;${c.code} ${c.name}</option>`).join('')
+        + MC_FORMATS.map((f) => `<option value="${f.code}">&sect;${f.code} ${f.name}</option>`).join('');
+    const mcEditorHtml = ({ id, placeholder = '', rows = 4, compact = false }) => `
+      <div class="mc-editor${compact ? ' is-compact' : ''}">
+        <div class="mc-editor-wrap">
+          <div class="mc-editor-hl" aria-hidden="true"></div>
+          <textarea id="${escAttr(id)}" class="mc-editor-ta" rows="${rows}" spellcheck="false" placeholder="${escAttr(placeholder)}"></textarea>
+        </div>
+        <div class="mc-toolbar">
+          <button type="button" class="mc-chip mc-a" data-mccode="a" title="Green (§a — Low perf / positive)">&sect;a</button>
+          <button type="button" class="mc-chip mc-e" data-mccode="e" title="Yellow (§e — Medium perf)">&sect;e</button>
+          <button type="button" class="mc-chip mc-c" data-mccode="c" title="Red (§c — High perf / warning)">&sect;c</button>
+          <button type="button" class="mc-chip mc-b" data-mccode="b" title="Aqua (§b — Crucial info / dependency)">&sect;b</button>
+          <button type="button" class="mc-chip mc-d" data-mccode="d" title="Magenta (§d — Experimental / debug)">&sect;d</button>
+          <button type="button" class="mc-chip" data-mccode="r" title="Reset color &amp; formatting (§r)">&sect;r</button>
+          <select class="mc-picker" title="Insert any Minecraft § color or format code">${mcPickerOptionsHtml}</select>
+          <span class="mc-hint"><span class="mc-bal"></span><span>Enter = new line</span></span>
+        </div>
+      </div>`;
     return `<!doctype html>
 <html lang="en">
 <head>
@@ -1144,13 +1159,17 @@ function renderDashboardHtml() {
   .tr-entry:first-child { border-top: 0; padding-top: 4px; }
   .tr-entry-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
   .tr-entry-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: stretch; }
+  .tr-entry-cols > div { display: flex; flex-direction: column; min-width: 0; }
   @media (max-width: 820px) { .tr-entry-cols { grid-template-columns: 1fr; } }
   .tr-key { font-size: 0.78rem; font-weight: 700; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .tr-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .tr-en { font-size: 0.84rem; background: var(--code-bg); border: 1px solid var(--border); padding: 7px 9px; border-radius: 6px; display: block; white-space: pre-wrap; word-break: break-word; min-height: 36px; line-height: 1.45; }
-  .tr-input { width: 100%; height: 100%; min-height: 36px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font-size: 0.84rem; font-family: inherit; line-height: 1.45; resize: vertical; }
+  .tr-en { flex: 1; font-size: 0.83rem; background: var(--code-bg); border: 1px dashed var(--border); border-left: 3px solid var(--muted); padding: 9px 10px; border-radius: 6px; display: block; white-space: pre-wrap; word-break: break-word; min-height: 36px; line-height: 1.5; }
+  .tr-input { flex: 1; width: 100%; min-height: 36px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font-size: 0.84rem; font-family: inherit; line-height: 1.45; resize: vertical; }
+  .tr-entry-cols .mc-editor { flex: 1; display: flex; flex-direction: column; }
+  .tr-entry-cols .mc-editor-wrap { flex: 1; }
   .tr-entry.is-locked { opacity: 0.62; }
-  .tr-entry.is-locked .tr-input { background: var(--code-bg); color: var(--muted); cursor: not-allowed; resize: none; }
+  .tr-entry.is-locked .tr-input:not(.mc-editor-ta) { background: var(--code-bg); color: var(--muted); cursor: not-allowed; resize: none; }
+  .mc-editor .mc-editor-ta.tr-input { flex: none; background: transparent; color: transparent; caret-color: var(--text); border: 0; border-radius: 0; padding: 9px 10px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.83rem; line-height: 1.5; }
   .tr-key-link { cursor: pointer; text-decoration: underline dotted transparent; }
   .tr-key-link:hover { color: var(--accent); text-decoration-color: var(--accent); }
   .tr-focus-bar { margin-top: 8px; padding: 7px 10px; background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 7px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.8rem; }
@@ -1168,6 +1187,35 @@ function renderDashboardHtml() {
   .mb-card.is-profile { border-left: 3px solid var(--pass); }
   .mb-card.is-empty { background: transparent; border-style: dashed; opacity: 0.72; }
   .mb-card.is-empty:hover { opacity: 1; border-color: var(--accent); }
+  .mb-card.is-selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .ui-micro-label { margin: 10px 0 4px; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .ui-micro-label.first { margin-top: 2px; }
+  .ro-info-box { padding: 7px 10px; background: var(--code-bg); border: 1px dashed var(--border); border-left: 3px solid var(--muted); border-radius: 6px; font-size: 0.76rem; color: var(--muted); white-space: pre-wrap; word-break: break-word; user-select: text; }
+  /* Reusable Live Minecraft Color Text Editor (0px caret drift overlay) */
+  .mc-editor { border: 1px solid var(--border); border-radius: 7px; background: var(--bg); overflow: hidden; transition: border-color 0.12s, box-shadow 0.12s; }
+  .mc-editor:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .mc-editor.dirty { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .mc-editor.bad { border-color: var(--fail); }
+  .mc-editor.is-disabled { background: var(--code-bg); opacity: 0.72; }
+  .mc-toolbar { display: none; flex-wrap: wrap; align-items: center; gap: 4px; padding: 5px 7px; background: var(--code-bg); border-top: 1px solid var(--border); }
+  .mc-editor:not(.is-disabled):focus-within .mc-toolbar { display: flex; }
+  .mc-chip { padding: 2px 6px; font-size: 0.72rem; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 700; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); cursor: pointer; line-height: 1.25; }
+  .mc-chip:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); }
+  .mc-picker { padding: 1px 5px; font-size: 0.72rem; height: 22px; border-radius: 4px; max-width: 118px; }
+  .mc-hint { margin-left: auto; font-size: 0.69rem; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .mc-bal { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 700; padding: 1px 5px; border-radius: 4px; }
+  .mc-bal.ok { background: var(--pass-bg); color: var(--pass); }
+  .mc-bal.warn { background: var(--warn-bg); color: var(--warn); }
+  .mc-editor-wrap { position: relative; width: 100%; }
+  .mc-editor-hl, .mc-editor-ta { margin: 0; padding: 9px 10px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.83rem; font-weight: 400; line-height: 1.5; letter-spacing: 0; tab-size: 2; white-space: pre-wrap; overflow-wrap: break-word; word-break: break-word; border: 0; width: 100%; min-height: 98px; box-sizing: border-box; }
+  .mc-editor.is-compact .mc-editor-hl, .mc-editor.is-compact .mc-editor-ta { min-height: 82px; }
+  .mc-editor-hl { position: absolute; inset: 0; pointer-events: none; overflow: hidden; color: var(--text); z-index: 1; }
+  .mc-editor-ta { position: relative; z-index: 2; display: block; background: transparent; color: transparent; caret-color: var(--text); resize: vertical; outline: none; overflow: auto; }
+  .mc-editor-ta::placeholder { color: var(--muted); opacity: 0.72; }
+  .mc-editor-ta::selection { background: var(--accent-soft); color: transparent; }
+  .mc-editor-ta:disabled { cursor: not-allowed; resize: none; }
+  .mc-editor-hl .mc-code { opacity: 0.42; font-style: normal; text-decoration: none; text-shadow: none; }
+  .mc-editor-hl .mc-l { font-weight: 400; text-shadow: 0.45px 0 0 currentColor; }
   .mb-card.dragging { opacity: 0.35; border-style: dashed; border-color: var(--accent); }
   .mb-card.drag-over { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--accent-soft); border-color: var(--accent); }
   .mb-handle { color: var(--muted); font-size: 1.05rem; line-height: 1; flex: 0 0 auto; cursor: grab; }
@@ -1210,7 +1258,8 @@ function renderDashboardHtml() {
   .iris-slot-row { display: flex; align-items: stretch; gap: 5px; min-height: 46px; }
   .iris-btn { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 46px; padding: 9px 14px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 7px; font-size: 0.87rem; font-weight: 600; cursor: pointer; text-align: center; overflow: hidden; }
   .iris-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--code-bg); }
-  .iris-btn.is-screen { background: var(--code-bg); }
+  .iris-btn.is-screen { background: var(--code-bg); border-left: 3px solid var(--accent); }
+  .iris-btn.is-profile, .iris-btn.iris-profile-btn, .iris-btn.mb-prev-profile { border-left: 3px solid var(--pass); }
   .iris-btn.hl-miss, .iris-slider-btn.hl-miss { border-color: var(--warn); background: var(--warn-bg); color: var(--text); }
   .iris-btn.hl-err, .iris-slider-btn.hl-err { border-color: var(--fail); background: var(--fail-bg); color: var(--text); }
   .iris-btn .iris-badge { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: 0.72rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; }
@@ -1236,13 +1285,17 @@ function renderDashboardHtml() {
   table.tr-stats-tbl tbody tr.active-loc { background: var(--pass-bg); }
   .tr-input.dirty { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   .tr-input.bad { border-color: var(--fail); }
-  .mc-a { color: #2da44e; font-weight: 600; } .mc-b { color: #0997b3; font-weight: 600; }
-  .mc-c { color: #d1242f; font-weight: 600; } .mc-d { color: #a475f9; font-weight: 600; }
-  .mc-e { color: #bf8700; font-weight: 600; } .mc-2 { color: #1a7f37; font-weight: 600; }
-  .mc-9 { color: #3b82f6; font-weight: 600; }
+  .mc-editor .tr-input.dirty, .mc-editor .tr-input.bad { border: 0; box-shadow: none; }
+  /* All 16 Minecraft colors (§0-§f) + 5 formats (§l §o §n §m §k), adaptive light/dark */
+  ${mcLightCss}
+  .mc-l { font-weight: 700; }
+  .mc-o { font-style: italic; }
+  .mc-n { text-decoration: underline; }
+  .mc-m { text-decoration: line-through; }
+  .mc-n.mc-m { text-decoration: underline line-through; }
+  .mc-k { opacity: 0.72; text-decoration: underline dotted; }
   @media (prefers-color-scheme: dark) {
-    .mc-a { color: #55ff55; } .mc-b { color: #55ffff; } .mc-c { color: #ff5555; }
-    .mc-d { color: #ff55ff; } .mc-e { color: #ffff55; } .mc-2 { color: #00aa00; } .mc-9 { color: #5555ff; }
+    ${mcDarkCss}
   }
 </style>
 </head>
@@ -1251,7 +1304,8 @@ function renderDashboardHtml() {
   <div class="header-top">
     <div class="header-brand">
       <h1>
-        <span>Shader Dev &amp; Community Toolkit</span>
+        <span>Shader Developer Toolkit</span>
+        <span class="mono" style="font-size:0.74rem;color:var(--muted);font-weight:600">v${TOOLKIT_VERSION}</span>
         <span class="pill skipped" style="font-weight:600">${escAttr(relMeta.packName)}</span>
         <span id="statusPill" class="pill pass"><span class="dot"></span><span>CONNECTING</span></span>
       </h1>
@@ -1324,6 +1378,7 @@ function renderDashboardHtml() {
   </div>
   <section>
     <div class="card" style="padding:10px 14px">
+      <div class="ui-micro-label first"><span>Filter Verification Results</span><span>Press / to search</span></div>
       <div class="controls">
         <input id="searchBox" type="search" placeholder="Filter diagnostics or files... (press /)" style="flex:1;min-width:200px">
         <button class="filterBtn active" data-filter="all">All</button>
@@ -1335,10 +1390,11 @@ function renderDashboardHtml() {
   </section>
   <aside>
     <div class="card">
-      <div class="sec-head" style="margin-bottom:8px">
+      <div class="sec-head" style="margin-bottom:4px">
         <span class="sec-title">Live Scan History</span>
         <button type="button" id="dashOpenToolsBtn" style="padding:3px 8px;font-size:0.75rem">Tools &amp; Log &rarr;</button>
       </div>
+      <div class="ui-micro-label first"><span>Recent Watcher Scans (Read-Only)</span></div>
       <div id="historyCol"></div>
     </div>
   </aside>
@@ -1362,7 +1418,8 @@ function renderDashboardHtml() {
           <span id="cpGlslBadge" class="pill pass">GLSL 330 compatibility</span>
         </div>
         <div id="cpGlslHint" class="sec-sum">Program stages are limited to the pack's active GLSL specification (change in GLSL Spec tab).</div>
-        <div class="form-grid">
+        <div class="ui-micro-label"><span>Program Identity &amp; Stages</span><span>Editable inputs</span></div>
+        <div class="form-grid" style="margin-top:0">
           <label class="field">Program Name<input id="cp-name" placeholder="gbuffers_custom / composite15 / voxy_custom"></label>
           <label class="field">Program Kind (--kind)<select id="cp-kind"><option value="auto">Auto (from name/preset)</option><option value="gbuffer">Gbuffer (RT 0,1,2,3)</option><option value="deferred">Deferred / Post (RT 0)</option><option value="shadow">Shadow (RT 0)</option><option id="cp-kind-compute" value="compute">Compute (.csh, GLSL 430+)</option><option value="custom">Custom / Minimal</option></select></label>
           <label class="field">Stages (optional)<input id="cp-stages" placeholder="auto (vsh,fsh | gsh | glsl)"></label>
@@ -1392,7 +1449,8 @@ function renderDashboardHtml() {
 
       <div class="card">
         <div class="sec-title">Shift / Insert Numbered Passes (<span class="mono">shift-programs.mjs</span>)</div>
-        <div class="form-grid">
+        <div class="ui-micro-label"><span>Target Stage &amp; Shift Range</span></div>
+        <div class="form-grid" style="margin-top:0">
           <label class="field">Stage<select id="sp-stage"><option>composite</option><option>deferred</option><option>prepare</option><option>begin</option><option>setup</option><option>shadowcomp</option></select></label>
           <label class="field">Mode<select id="sp-mode"><option value="at">Insert at index (--at)</option><option value="from">Shift range (--from / --by)</option></select></label>
           <label class="field">Index / From (0, N, end)<input id="sp-at" value="4"></label>
@@ -1435,13 +1493,15 @@ function renderDashboardHtml() {
           <span id="glslCurBadge" class="pill pass">Loading...</span>
         </div>
         <div class="sec-sum">Controls which shader stages can be scaffolded in Programs and audits breaking code hazards before changing versions. Shader logic is never auto-rewritten — breaking guards are reported so you can migrate manually.</div>
-        <div id="glslStagePills" class="btn-row" style="margin-top:8px"></div>
+        <div class="ui-micro-label"><span>Allowed Shader Stages on Active Spec (Read-Only)</span></div>
+        <div id="glslStagePills" class="btn-row" style="margin-top:4px"></div>
       </div>
 
       <div class="card">
         <div class="sec-title">Upgrade / Change GLSL Specification (<span class="mono">set-glsl.mjs</span>)</div>
         <div class="sec-sum">Audits compatibility&rarr;core removals (gl_Vertex, matrices, attribute/varying, texture2D), downgrade conflicts, newly reserved keywords (sample, buffer, shared...), and macOS OpenGL 4.1 (GLSL 410) limits.</div>
-        <div class="form-grid" style="grid-template-columns:1fr 1fr">
+        <div class="ui-micro-label"><span>Target Specification</span></div>
+        <div class="form-grid" style="grid-template-columns:1fr 1fr;margin-top:0">
           <label class="field">Target GLSL Version
             <select id="glsl-ver" onchange="syncGlslProfileUI()">
               <option value="120">120 (OpenGL 2.1 — legacy)</option>
@@ -1468,7 +1528,7 @@ function renderDashboardHtml() {
           <label><input type="checkbox" id="glsl-force"> Force apply despite breaking-change guards (--force)</label>
         </div>
         <div class="btn-row">
-          <button onclick="runTool('set-glsl.mjs',['--status'])">Inspect Status</button>
+          <button onclick="runTool('pipeline/set-glsl.mjs',['--status'])">Inspect Status</button>
           <button onclick="execSetGlsl(false)">Audit / Dry Run</button>
           <button class="applyBtn" onclick="execSetGlsl(true)">Apply GLSL Spec</button>
         </div>
@@ -1479,7 +1539,8 @@ function renderDashboardHtml() {
     <div id="tab-dimensions" class="toolPanel hidden">
       <div class="card">
         <div class="sec-title">Add / Promote Dimension (<span class="mono">sync-worlds.mjs --add-dimension</span>)</div>
-        <div class="form-grid">
+        <div class="ui-micro-label"><span>Dimension Folder &amp; Mapping</span></div>
+        <div class="form-grid" style="margin-top:0">
           <label class="field">Folder (e.g. world2 / world-6)<input id="ad-folder" placeholder="world2"></label>
           <label class="field">Display Name<input id="ad-name" placeholder="Aether"></label>
           <label class="field">Dimension IDs (--dim-ids)<input id="ad-dimids" placeholder="aether:the_aether"></label>
@@ -1529,7 +1590,8 @@ function renderDashboardHtml() {
     <div id="tab-ids" class="toolPanel hidden">
       <div class="card">
         <div class="sec-title">Inspect / Find Gap (<span class="mono">shift-ids.mjs</span>)</div>
-        <div class="form-grid">
+        <div class="ui-micro-label"><span>Properties File &amp; Search Range</span></div>
+        <div class="form-grid" style="margin-top:0">
           <label class="field">Type<select id="id-type"><option value="block">block.properties</option><option value="entity">entity.properties</option></select></label>
           <label class="field">Range (A..B)<input id="id-range" value="12500..12530"></label>
           <label class="field">Gap Count<input id="id-gapcount" value="1"></label>
@@ -1581,7 +1643,8 @@ function renderDashboardHtml() {
       <div class="card">
         <div class="sec-title">Build Publishable Release (<span class="mono">package-release.mjs</span>)</div>
         <div class="sec-sum">Creates a clean release .zip (excludes dev tools &amp; .docs; rewrites doc links to GitHub URLs).</div>
-        <div class="form-grid">
+        <div class="ui-micro-label"><span>Archive Naming</span></div>
+        <div class="form-grid" style="margin-top:0">
           <label class="field">Shader Pack Name (--name)<input id="rel-name" value="${escAttr(relMeta.packName)}" placeholder="My Shaderpack"></label>
           <label class="field">Version Tag (blank = omit)<input id="rel-version" value="${escAttr(relMeta.version)}" placeholder="v1.0.0"></label>
         </div>
@@ -1595,10 +1658,10 @@ function renderDashboardHtml() {
         <div class="sec-title">Read-Only Pack Audits</div>
         <div class="sec-sum">Inspect wrapper parity, per-dimension options, and registered program presets without touching disk.</div>
         <div class="btn-row">
-          <button onclick="runTool('sync-dim-options.mjs',['--audit'])">Audit Dim Options</button>
-          <button onclick="runTool('sync-worlds.mjs',['--check'])">Check Wrapper Parity</button>
-          <button onclick="runTool('create-program.mjs',['--list-presets'])">List Program Presets</button>
-          <button onclick="runTool('validate-pack.mjs',[])">Run Full Validator</button>
+          <button onclick="runTool('dimensions/sync-dim-options.mjs',['--audit'])">Audit Dim Options</button>
+          <button onclick="runTool('dimensions/sync-worlds.mjs',['--check'])">Check Wrapper Parity</button>
+          <button onclick="runTool('pipeline/create-program.mjs',['--list-presets'])">List Program Presets</button>
+          <button onclick="runTool('pack/validate-pack.mjs',[])">Run Full Validator</button>
         </div>
       </div>
     </div>
@@ -1610,7 +1673,8 @@ function renderDashboardHtml() {
         <span class="sec-title">Live Terminal Log</span>
         <span id="cmdBadge" class="pill pass">IDLE</span>
       </div>
-      <div id="cmdPreview" class="cmd-preview mono">Select any tool action on the left...</div>
+      <div class="ui-micro-label"><span>Last Executed CLI Command (Read-Only)</span><span>Copy below</span></div>
+      <div id="cmdPreview" class="ro-info-box mono">Select any tool action on the left...</div>
       <div class="btn-row">
         <button type="button" class="logFilterBtn active" data-lf="all" style="padding:4px 8px;font-size:0.76rem">All</button>
         <button type="button" class="logFilterBtn" data-lf="tool" style="padding:4px 8px;font-size:0.76rem">Tools</button>
@@ -1619,7 +1683,8 @@ function renderDashboardHtml() {
         <button type="button" id="copyCmdBtn" style="padding:4px 8px;font-size:0.76rem">Copy Cmd</button>
         <button type="button" id="clearCmdBtn" style="padding:4px 8px;font-size:0.76rem">Clear Log</button>
       </div>
-      <div id="termLog" class="term-log"><div class="meta">Loading live server terminal log...</div></div>
+      <div class="ui-micro-label"><span>Server &amp; Tool Output Stream (Read-Only)</span></div>
+      <div id="termLog" class="term-log" style="margin-top:0"><div class="meta">Loading live server terminal log...</div></div>
     </div>
   </aside>
 </main>
@@ -1668,6 +1733,7 @@ function renderDashboardHtml() {
     </details>
 
     <div class="card">
+      <div class="ui-micro-label first"><span>Active Locale &amp; Workspace Mode</span></div>
       <div class="sec-head" style="flex-wrap:wrap;gap:8px">
         <div class="controls">
           <select id="trLocaleSelect" aria-label="Select locale"></select>
@@ -1684,6 +1750,7 @@ function renderDashboardHtml() {
     </div>
 
     <div id="trEditorControls" class="card">
+      <div class="ui-micro-label first"><span>Search, Filter &amp; Sort Keys</span><span>Press / to search</span></div>
       <div class="btn-row" style="margin-top:0">
         <input id="trSearch" type="search" placeholder="Search key, English, or translation... (press /)" style="flex:1;min-width:190px">
         <select id="trFilterSelect" title="Filter entries">
@@ -1811,8 +1878,97 @@ function renderDashboardHtml() {
   <aside>
     <div class="tabs" style="margin-bottom:10px">
       <button type="button" class="mbTab active" data-mbtab="screens">Screens</button>
+      <button type="button" class="mbTab" data-mbtab="value">Edit Item</button>
       <button type="button" class="mbTab" data-mbtab="global">Global Setting</button>
       <button type="button" class="mbTab" data-mbtab="dim">Dim Option</button>
+    </div>
+
+    <!-- INSPECTOR: EDIT EXISTING OPTION OR SCREEN -->
+    <div id="mb-panel-value" class="mbPanel hidden">
+      <div class="card">
+        <div class="sec-head" style="margin-bottom:4px">
+          <span class="sec-title">Edit Option or Screen</span>
+          <span id="evKindPill" class="pill skipped">NONE</span>
+        </div>
+        <div class="sec-sum">With this tab open, click <strong>&#9998; Edit</strong> on any option or <span class="mono">[SCREEN]</span> on the left — or type an ID below.</div>
+        <div class="ui-micro-label"><span>Target Option or [Screen] ID</span></div>
+        <div class="btn-row" style="margin-top:0">
+          <input id="ev-pick" list="mbOptionSuggestions" placeholder="BLOOM_STRENGTH or [POST]..." style="flex:1;min-width:150px">
+          <datalist id="mbOptionSuggestions"></datalist>
+          <button type="button" id="evLoadBtn">Load</button>
+        </div>
+
+        <div id="evMetaWrap" class="hidden">
+          <div class="ui-micro-label"><span>Source Info (Read-Only)</span><span>Not editable</span></div>
+          <div id="evMetaBox" class="ro-info-box mono"></div>
+        </div>
+
+        <!-- OPTION EDIT FORM -->
+        <div id="evFormBody" class="hidden">
+          <div class="ui-micro-label"><span>Default &amp; Allowed Values (GLSL)</span></div>
+          <div class="form-grid" style="grid-template-columns:1fr 1fr;margin-top:0">
+            <label class="field">Default Value<input id="ev-default" placeholder="1.00 / true"></label>
+            <label class="field" id="evModeWrap">Value List<select id="ev-mode" onchange="syncOptionModeUI('ev')"><option value="keep" selected>Keep current values</option><option value="values">Edit values list</option><option value="range">Generate linear range</option><option value="formula">Generate math formula</option></select></label>
+          </div>
+          <div id="ev-box-values" class="form-grid hidden" style="grid-template-columns:1fr">
+            <label class="field">Allowed Values (space-separated)<input id="ev-values" placeholder="0.00 0.25 0.50 1.00" oninput="previewOptionValues('ev')"></label>
+          </div>
+          <div id="ev-box-range" class="form-grid hidden" style="grid-template-columns:1fr 1fr">
+            <label class="field">Start<input id="ev-start" value="0.00" oninput="previewOptionValues('ev')"></label>
+            <label class="field">End<input id="ev-end" value="1.00" oninput="previewOptionValues('ev')"></label>
+            <label class="field">Step<input id="ev-step" value="0.05" oninput="previewOptionValues('ev')"></label>
+            <label class="field">Decimals<input id="ev-decimals" placeholder="auto" oninput="previewOptionValues('ev')"></label>
+          </div>
+          <div id="ev-box-formula" class="form-grid hidden" style="grid-template-columns:1fr 1fr">
+            <label class="field" style="grid-column:1/-1">Formula (i, n, t, pow, sqrt, round...)<input id="ev-formula" value="pow(2, i)" oninput="previewOptionValues('ev')"></label>
+            <label class="field">Count (n)<input id="ev-count" value="7" oninput="previewOptionValues('ev')"></label>
+            <label class="field">Start i<input id="ev-starti" value="1" oninput="previewOptionValues('ev')"></label>
+            <label class="field">Decimals<input id="ev-fdecimals" value="0" oninput="previewOptionValues('ev')"></label>
+          </div>
+          <div id="ev-val-preview" class="ro-info-box mono hidden" style="margin-top:8px"></div>
+          <div class="checks">
+            <label id="evSliderWrap"><input type="checkbox" id="ev-slider"> Display as Iris slider</label>
+            <label id="evSyncDimsWrap" class="hidden"><input type="checkbox" id="ev-syncdims" checked> Sync values, slider, labels &amp; rename across all dimensions</label>
+          </div>
+
+          <div class="ui-micro-label"><span>Display Label &amp; Tooltip (en_US.lang)</span><span>Live &sect; color editor</span></div>
+          <div class="form-grid" style="grid-template-columns:1fr;margin-top:0">
+            <label class="field">Display Label<input id="ev-label" placeholder="Option display name"></label>
+            <div class="field"><span>Tooltip Comment (multi-line saved as <span class="mono">\n\</span>)</span>${mcEditorHtml({ id: 'ev-comment', placeholder: 'Option tooltip... Press Enter for a new line. Use §a, §e, §c, §b, §d, §r or any §0-§f code.' })}</div>
+          </div>
+
+          <details class="adv-fold">
+            <summary>Value Labels, Prefix/Suffix &amp; Rename Option ID</summary>
+            <div class="form-grid" style="grid-template-columns:1fr 1fr">
+              <label class="field" style="grid-column:1/-1">Value Labels (v=Label,v2=Label2)<input id="ev-vlabels" placeholder="0=Off,1=Low,2=High"></label>
+              <label class="field">Prefix<input id="ev-prefix" placeholder="optional"></label>
+              <label class="field">Suffix<input id="ev-suffix" placeholder="e.g. % or x"></label>
+              <label class="field" style="grid-column:1/-1">Rename Option ID (optional — rewrites GLSL, properties &amp; all .lang)<input id="ev-rename" placeholder="Leave blank to keep current ID"></label>
+            </div>
+          </details>
+          <div class="btn-row">
+            <button type="button" onclick="execEditOption(false)">Dry Run</button>
+            <button type="button" class="applyBtn" onclick="execEditOption(true)">Apply Edits</button>
+          </div>
+        </div>
+
+        <!-- SCREEN EDIT FORM -->
+        <div id="esFormBody" class="hidden">
+          <div class="ui-micro-label"><span>Screen Title &amp; Tooltip (en_US.lang)</span><span>Live &sect; color editor</span></div>
+          <div class="form-grid" style="grid-template-columns:1fr;margin-top:0">
+            <label class="field">Display Label<input id="es-label" placeholder="Screen title"></label>
+            <div class="field"><span>Tooltip Comment (multi-line saved as <span class="mono">\n\</span>)</span>${mcEditorHtml({ id: 'es-comment', placeholder: 'Screen description... Press Enter for a new line.' })}</div>
+          </div>
+          <div class="ui-micro-label"><span>Rename Screen ID (Optional)</span></div>
+          <div class="form-grid" style="grid-template-columns:1fr;margin-top:0">
+            <label class="field">New Screen ID (rewrites shaders.properties &amp; all .lang)<input id="es-rename" placeholder="Leave blank to keep current screen ID"></label>
+          </div>
+          <div class="btn-row">
+            <button type="button" onclick="execEditScreenMeta(false)">Dry Run</button>
+            <button type="button" class="applyBtn" onclick="execEditScreenMeta(true)">Apply Screen Edits</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- INSPECTOR: SCREENS -->
@@ -1820,7 +1976,8 @@ function renderDashboardHtml() {
       <div class="card">
         <div class="sec-title">Create New Screen (<span class="mono">manage-screens.mjs</span>)</div>
         <div class="sec-sum">Adds a screen to shaders.properties (supports 1&ndash;3 columns via <span class="mono">screen.&lt;ID&gt;.columns</span>, up to cols&times;8 slots), links it to the parent screen, and writes en_US.lang keys.</div>
-        <div class="form-grid" style="grid-template-columns:1fr 1fr">
+        <div class="ui-micro-label"><span>Screen Identity &amp; Grid Size</span></div>
+        <div class="form-grid" style="grid-template-columns:1fr 1fr;margin-top:0">
           <label class="field">Screen ID<input id="mb-new-id" placeholder="MY_SCREEN"></label>
           <label class="field">Parent Screen<input id="mb-new-parent" value="ROOT" placeholder="ROOT / none"></label>
           <label class="field">Display Label<input id="mb-new-label" placeholder="My Screen"></label>
@@ -1829,7 +1986,7 @@ function renderDashboardHtml() {
         <details class="adv-fold">
           <summary>Tooltip &amp; Initial Slots (optional)</summary>
           <div class="form-grid" style="grid-template-columns:1fr">
-            <label class="field">Tooltip Comment<input id="mb-new-comment" placeholder="Settings for my feature."></label>
+            <div class="field"><span>Tooltip Comment (live &sect; color editor)</span>${mcEditorHtml({ id: 'mb-new-comment', placeholder: 'Settings for my feature...', rows: 3, compact: true })}</div>
             <label class="field">Initial Slots<input id="mb-new-slots" placeholder="&lt;empty&gt; &lt;empty&gt;"></label>
           </div>
         </details>
@@ -1871,13 +2028,12 @@ function renderDashboardHtml() {
       <div class="card">
         <div class="sec-title">Create Global Setting (<span class="mono">create-option.mjs</span>)</div>
         <div class="sec-sum">Adds #define/const to settings.glsl, wires it onto the target screen (+ optional slider), and adds en_US.lang keys.</div>
-        <div class="form-grid" style="grid-template-columns:1fr 1fr">
+        <div class="ui-micro-label"><span>Identity &amp; Values (GLSL + shaders.properties)</span></div>
+        <div class="form-grid" style="grid-template-columns:1fr 1fr;margin-top:0">
           <label class="field">Option Name<input id="go-name" placeholder="MY_STRENGTH"></label>
           <label class="field">Target Screen<input id="go-screen" value="ROOT" placeholder="POST / ROOT"></label>
           <label class="field">Value Mode<select id="go-mode" onchange="syncOptionModeUI('go')"><option value="toggle">Boolean Toggle</option><option value="values">Explicit Values</option><option value="range">Linear Range</option><option value="formula">Math Formula</option></select></label>
           <label class="field">Default Value<input id="go-default" value="true" placeholder="true / 1.00"></label>
-          <label class="field" style="grid-column:1/-1">Display Label<input id="go-label" placeholder="My effect strength"></label>
-          <label class="field" style="grid-column:1/-1">Tooltip Comment<input id="go-comment" placeholder="Controls my effect intensity."></label>
         </div>
         <div id="go-box-values" class="form-grid hidden" style="grid-template-columns:1fr">
           <label class="field">Values (space-separated)<input id="go-values" placeholder="0 1 2 3" oninput="previewOptionValues('go')"></label>
@@ -1894,9 +2050,14 @@ function renderDashboardHtml() {
           <label class="field">Start i<input id="go-starti" value="1" oninput="previewOptionValues('go')"></label>
           <label class="field">Decimals<input id="go-fdecimals" value="0" oninput="previewOptionValues('go')"></label>
         </div>
-        <div id="go-val-preview" class="cmd-preview mono hidden"></div>
+        <div id="go-val-preview" class="ro-info-box mono hidden" style="margin-top:8px"></div>
         <div class="checks">
           <label><input type="checkbox" id="go-slider"> Register as slider (--slider)</label>
+        </div>
+        <div class="ui-micro-label"><span>Display Label &amp; Tooltip (en_US.lang)</span><span>Live &sect; color editor</span></div>
+        <div class="form-grid" style="grid-template-columns:1fr;margin-top:0">
+          <label class="field">Display Label<input id="go-label" placeholder="My effect strength"></label>
+          <div class="field"><span>Tooltip Comment (multi-line saved as <span class="mono">\n\</span>)</span>${mcEditorHtml({ id: 'go-comment', placeholder: 'Controls my effect intensity. Press Enter for new lines.' })}</div>
         </div>
         <details class="adv-fold">
           <summary>Labels, Prefix/Suffix &amp; GLSL Target</summary>
@@ -1921,13 +2082,12 @@ function renderDashboardHtml() {
       <div class="card">
         <div class="sec-title">Create Dimension Option + Resolver</div>
         <div class="sec-sum">Adds WORLD_&lt;X&gt; to worldResolver.glsl, all world*/world.glsl, DIM*_&lt;SUB&gt; screens + sliders, and en_US.lang.</div>
-        <div class="form-grid" style="grid-template-columns:1fr 1fr">
+        <div class="ui-micro-label"><span>Resolver &amp; Values (worldResolver + all world*/world.glsl)</span></div>
+        <div class="form-grid" style="grid-template-columns:1fr 1fr;margin-top:0">
           <label class="field">Suffix (WORLD_&lt;X&gt;)<input id="do-suffix" placeholder="FOG_HEIGHT"></label>
           <label class="field">Sub-screen<select id="do-subscreen"><option value="FLAGS">FLAGS</option><option value="BASIC">BASIC</option><option value="DAY">DAY</option><option value="NIGHT">NIGHT</option><option value="TWILIGHT">TWILIGHT</option><option value="CONSTANT">CONSTANT</option></select></label>
           <label class="field">Value Mode<select id="do-mode" onchange="syncOptionModeUI('do')"><option value="flag">0 / 1 Flag</option><option value="values">Explicit Values</option><option value="range">Linear Range</option><option value="formula">Math Formula</option></select></label>
           <label class="field">Default Value<input id="do-default" value="0" placeholder="0 / 0.50"></label>
-          <label class="field" style="grid-column:1/-1">Display Label<input id="do-label" placeholder="Fog height"></label>
-          <label class="field" style="grid-column:1/-1">Tooltip ({dim} template)<input id="do-comment" placeholder="Controls fog height in {dim}."></label>
         </div>
         <div id="do-box-values" class="form-grid hidden" style="grid-template-columns:1fr">
           <label class="field">Values (space-separated)<input id="do-values" placeholder="0 1 2" oninput="previewOptionValues('do')"></label>
@@ -1944,9 +2104,14 @@ function renderDashboardHtml() {
           <label class="field">Start i<input id="do-starti" value="1" oninput="previewOptionValues('do')"></label>
           <label class="field">Decimals<input id="do-fdecimals" value="0" oninput="previewOptionValues('do')"></label>
         </div>
-        <div id="do-val-preview" class="cmd-preview mono hidden"></div>
+        <div id="do-val-preview" class="ro-info-box mono hidden" style="margin-top:8px"></div>
         <div class="checks">
           <label><input type="checkbox" id="do-slider"> Register as slider (--slider)</label>
+        </div>
+        <div class="ui-micro-label"><span>Display Label &amp; Tooltip (en_US.lang)</span><span>Live &sect; color editor</span></div>
+        <div class="form-grid" style="grid-template-columns:1fr;margin-top:0">
+          <label class="field">Display Label<input id="do-label" placeholder="Fog height"></label>
+          <div class="field"><span>Tooltip ({dim} template · multi-line saved as <span class="mono">\n\</span>)</span>${mcEditorHtml({ id: 'do-comment', placeholder: 'Controls fog height in {dim}. Press Enter for new lines.' })}</div>
         </div>
         <details class="adv-fold">
           <summary>Custom Value Labels &amp; Prefix/Suffix</summary>
@@ -1968,7 +2133,8 @@ function renderDashboardHtml() {
         <span class="sec-title">Action Output</span>
         <span id="mbCmdBadge" class="pill pass">IDLE</span>
       </div>
-      <pre id="mbOutput" class="console" style="max-height:200px">Ready. Select any screen or setting action above (all actions default to Dry Run).</pre>
+      <div class="ui-micro-label"><span>CLI Dry-Run / Apply Output (Read-Only)</span><span>Not editable</span></div>
+      <pre id="mbOutput" class="console" style="max-height:200px;margin-top:0">Ready. Select any screen or setting action above (all actions default to Dry Run).</pre>
     </div>
   </aside>
 </main>
@@ -2078,7 +2244,7 @@ function previewOptionValues(p) {
   const el = document.getElementById(p + '-val-preview');
   if (!el) return;
   const mode = val(p + '-mode');
-  if (mode === 'toggle' || mode === 'flag') {
+  if (mode === 'toggle' || mode === 'flag' || mode === 'keep') {
     el.classList.add('hidden');
     return;
   }
@@ -2154,7 +2320,7 @@ function execCreateGlobalOption(apply) {
   if (val('go-file')) args.push('--file', val('go-file'));
   if (val('go-section')) args.push('--section', val('go-section'));
   if (apply) args.push('--apply');
-  runMenuWorkspaceTool('create-option.mjs', args, apply);
+  runMenuWorkspaceTool('menus/create-option.mjs', args, apply);
 }
 
 function execCreateDimOption(apply) {
@@ -2170,7 +2336,7 @@ function execCreateDimOption(apply) {
   if (val('do-prefix')) args.push('--prefix', val('do-prefix'));
   if (val('do-suffixtxt')) args.push('--suffix', val('do-suffixtxt'));
   if (apply) args.push('--apply');
-  runMenuWorkspaceTool('sync-dim-options.mjs', args, apply);
+  runMenuWorkspaceTool('dimensions/sync-dim-options.mjs', args, apply);
 }
 
 function execPackageRelease(apply) {
@@ -2180,7 +2346,7 @@ function execPackageRelease(apply) {
   if (name) args.push('--name', name);
   if (ver) args.push('--version', ver);
   else args.push('--no-version');
-  runTool('package-release.mjs', args, apply);
+  runTool('pack/package-release.mjs', args, apply);
 }
 
 function execShiftPrograms(apply) {
@@ -2194,7 +2360,7 @@ function execShiftPrograms(apply) {
   }
   if (val('sp-rt')) args.push('--rendertargets', val('sp-rt'));
   if (apply) args.push('--apply');
-  runTool('shift-programs.mjs', args, apply);
+  runTool('pipeline/shift-programs.mjs', args, apply);
 }
 
 function execCreateProgram(apply) {
@@ -2214,7 +2380,7 @@ function execCreateProgram(apply) {
   if (chk('cp-forceglsl')) args.push('--force-glsl');
   if (chk('cp-overwrite')) args.push('--overwrite');
   if (apply) args.push('--apply');
-  runTool('create-program.mjs', args, apply);
+  runTool('pipeline/create-program.mjs', args, apply);
 }
 
 let glslSpecInfo = null;
@@ -2392,14 +2558,14 @@ async function execBannerInit(isScaffold, apply) {
   if (chk('setup-skills')) args.push('--sync-agent-skills');
   if (apply) args.push('--apply');
   const q = (s) => (/[\\s"]/.test(s) ? '"' + s.replace(/"/g, '\\\\"') + '"' : s);
-  const cmdStr = 'node tools/init-pack.mjs' + (args.length ? ' ' + args.map(q).join(' ') : '');
+  const cmdStr = 'node tools/pack/init-pack.mjs' + (args.length ? ' ' + args.map(q).join(' ') : '');
   if (apply && !window.confirm('Run setup and write files to disk?\\n\\n' + cmdStr)) return;
   const outEl = document.getElementById('setupBannerOut');
   if (outEl) { outEl.classList.remove('hidden'); outEl.textContent = '$ ' + cmdStr + '\\nRunning...'; }
   const res = await fetch('/api/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tool: 'init-pack.mjs', args }),
+    body: JSON.stringify({ tool: 'pack/init-pack.mjs', args }),
   });
   const data = await res.json();
   if (outEl) {
@@ -2420,7 +2586,7 @@ async function execSetGlsl(apply) {
   if (chk('glsl-headers')) args.push('--update-headers');
   if (chk('glsl-force')) args.push('--force');
   if (apply) args.push('--apply');
-  await runTool('set-glsl.mjs', args, apply);
+  await runTool('pipeline/set-glsl.mjs', args, apply);
   if (apply) {
     const verEl = document.getElementById('glsl-ver');
     const profEl = document.getElementById('glsl-prof');
@@ -2435,7 +2601,7 @@ function execPromote(apply) {
   const args = name ? ['--promote', name] : ['--mirror'];
   if (val('pm-from')) args.push('--from', val('pm-from'));
   if (apply) args.push('--apply');
-  runTool('sync-worlds.mjs', args, apply);
+  runTool('dimensions/sync-worlds.mjs', args, apply);
 }
 
 function execAddDim(apply) {
@@ -2448,7 +2614,7 @@ function execAddDim(apply) {
   if (val('ad-parent')) args.push('--parent-screen', val('ad-parent'));
   if (chk('ad-movedim')) args.push('--move-dim-ids');
   if (apply) args.push('--apply');
-  runTool('sync-worlds.mjs', args, apply);
+  runTool('dimensions/sync-worlds.mjs', args, apply);
 }
 
 function execMoveDim(apply) {
@@ -2456,7 +2622,7 @@ function execMoveDim(apply) {
   if (!o || !n) return alert('Enter both source and target folders.');
   const args = ['--move-dimension', o, '--to', n];
   if (apply) args.push('--apply');
-  runTool('sync-worlds.mjs', args, apply);
+  runTool('dimensions/sync-worlds.mjs', args, apply);
 }
 
 function execDeleteDim(apply) {
@@ -2465,7 +2631,7 @@ function execDeleteDim(apply) {
   const args = ['--delete-dimension', f];
   if (val('dd-reassign')) args.push('--reassign-dim-ids', val('dd-reassign'));
   if (apply) args.push('--apply');
-  runTool('sync-worlds.mjs', args, apply);
+  runTool('dimensions/sync-worlds.mjs', args, apply);
 }
 
 function execIdInspect(mode) {
@@ -2476,7 +2642,7 @@ function execIdInspect(mode) {
   } else {
     args.push('--find-gap', val('id-range') || '12500..12599', '--count', val('id-gapcount') || '1');
   }
-  runTool('shift-ids.mjs', args, false);
+  runTool('pipeline/shift-ids.mjs', args, false);
 }
 
 function execIdShift(apply) {
@@ -2487,7 +2653,7 @@ function execIdShift(apply) {
   if (val('id-create')) args.push('--create', val('id-create'));
   if (val('id-comment')) args.push('--comment', val('id-comment'));
   if (apply) args.push('--apply');
-  runTool('shift-ids.mjs', args, apply);
+  runTool('pipeline/shift-ids.mjs', args, apply);
 }
 
 function execIdDelete(apply) {
@@ -2496,12 +2662,12 @@ function execIdDelete(apply) {
   const args = ['--type', val('id-type'), '--delete', id];
   if (chk('id-delforce')) args.push('--force');
   if (apply) args.push('--apply');
-  runTool('shift-ids.mjs', args, apply);
+  runTool('pipeline/shift-ids.mjs', args, apply);
 }
 
 async function runLangUtil(args, confirmApply = false) {
   const q = (s) => (/[\\s"]/.test(s) ? '"' + s.replace(/"/g, '\\\\"') + '"' : s);
-  const cmdStr = 'node tools/sync-lang.mjs ' + args.map(q).join(' ');
+  const cmdStr = 'node tools/localization/sync-lang.mjs ' + args.map(q).join(' ');
   if (confirmApply && !window.confirm('Apply translation tool changes to disk?\\n\\n' + cmdStr)) return;
   const outEl = document.getElementById('trUtilOut');
   outEl.classList.remove('hidden');
@@ -2509,7 +2675,7 @@ async function runLangUtil(args, confirmApply = false) {
   const res = await fetch('/api/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tool: 'sync-lang.mjs', args }),
+    body: JSON.stringify({ tool: 'localization/sync-lang.mjs', args }),
   });
   const data = await res.json();
   outEl.textContent = '$ ' + cmdStr + '\\n\\n' + ([data.stdout, data.stderr, data.error].filter(Boolean).join('\\n') || '(no output)');
@@ -2713,16 +2879,155 @@ function buildKeyFamily(rawKey) {
   };
 }
 
-function renderMcColored(text) {
-  const parts = String(text).split(/(§[0-9a-fr])/gi);
-  let curCls = '';
+const MC_PICKER_OPTS = ${JSON.stringify(mcPickerOptionsHtml)};
+
+function renderMcColored(text, opts = {}) {
+  const keepCodes = Boolean(opts && opts.keepCodes);
+  const src = keepCodes ? String(text ?? '') : String(text ?? '').replace(/\\\\n/g, '\\n');
+  const parts = src.split(/(§[0-9a-fk-or])/gi);
+  let curColor = '';
+  const formats = new Set();
   let out = '';
   for (const p of parts) {
-    if (/^§r$/i.test(p)) { curCls = ''; continue; }
-    if (/^§([0-9a-f])$/i.test(p)) { curCls = 'mc-' + p[1].toLowerCase(); continue; }
-    out += curCls ? '<span class="' + curCls + '">' + esc(p) + '</span>' : esc(p);
+    if (!p) continue;
+    if (/^§r$/i.test(p)) {
+      curColor = '';
+      formats.clear();
+      if (keepCodes) out += '<span class="mc-code">' + esc(p) + '</span>';
+      continue;
+    }
+    const cm = p.match(/^§([0-9a-f])$/i);
+    if (cm) {
+      curColor = 'mc-' + cm[1].toLowerCase();
+      formats.clear();
+      if (keepCodes) out += '<span class="' + curColor + '"><span class="mc-code">' + esc(p) + '</span></span>';
+      continue;
+    }
+    const fm = p.match(/^§([k-o])$/i);
+    if (fm) {
+      formats.add('mc-' + fm[1].toLowerCase());
+      if (keepCodes) {
+        const cls = [curColor, ...formats].filter(Boolean).join(' ');
+        out += cls ? '<span class="' + cls + '"><span class="mc-code">' + esc(p) + '</span></span>' : '<span class="mc-code">' + esc(p) + '</span>';
+      }
+      continue;
+    }
+    const cls = [curColor, ...formats].filter(Boolean).join(' ');
+    out += cls ? '<span class="' + cls + '">' + esc(p) + '</span>' : esc(p);
   }
   return out;
+}
+
+function buildMcEditorHtml(opts = {}) {
+  const compact = opts.compact ? ' is-compact' : '';
+  const disabledCls = opts.disabled ? ' is-disabled' : '';
+  const extraWrapCls = opts.wrapClass ? (' ' + opts.wrapClass) : '';
+  const disAttr = opts.disabled ? ' disabled' : '';
+  const idAttr = opts.id ? (' id="' + esc(opts.id) + '"') : '';
+  const keyAttr = opts.dataKey ? (' data-key="' + esc(opts.dataKey) + '"') : '';
+  const taCls = 'mc-editor-ta' + (opts.taClass ? (' ' + opts.taClass) : '');
+  const rows = opts.rows || 3;
+  return '<div class="mc-editor' + compact + disabledCls + extraWrapCls + '">' +
+    '<div class="mc-editor-wrap">' +
+      '<div class="mc-editor-hl" aria-hidden="true"></div>' +
+      '<textarea' + idAttr + ' class="' + taCls + '"' + keyAttr + ' rows="' + rows + '" spellcheck="false"' + disAttr + ' placeholder="' + esc(opts.placeholder || '') + '">' + esc(opts.value || '') + '</textarea>' +
+    '</div>' +
+    '<div class="mc-toolbar">' +
+      '<button type="button" class="mc-chip mc-a" data-mccode="a" title="Green (§a)"' + disAttr + '>§a</button>' +
+      '<button type="button" class="mc-chip mc-e" data-mccode="e" title="Yellow (§e)"' + disAttr + '>§e</button>' +
+      '<button type="button" class="mc-chip mc-c" data-mccode="c" title="Red (§c)"' + disAttr + '>§c</button>' +
+      '<button type="button" class="mc-chip mc-b" data-mccode="b" title="Aqua (§b)"' + disAttr + '>§b</button>' +
+      '<button type="button" class="mc-chip mc-d" data-mccode="d" title="Magenta (§d)"' + disAttr + '>§d</button>' +
+      '<button type="button" class="mc-chip" data-mccode="r" title="Reset (§r)"' + disAttr + '>§r</button>' +
+      '<select class="mc-picker" title="Insert any Minecraft § color or format code"' + disAttr + '>' + MC_PICKER_OPTS + '</select>' +
+      '<span class="mc-hint"><span class="mc-bal"></span><span>Enter = new line</span></span>' +
+    '</div>' +
+  '</div>';
+}
+
+function syncMcEditor(ta) {
+  if (!ta) return;
+  const root = ta.closest('.mc-editor');
+  if (!root) return;
+  const hl = root.querySelector('.mc-editor-hl');
+  if (hl) {
+    hl.innerHTML = renderMcColored(ta.value, { keepCodes: true }) + '\\n';
+    hl.scrollTop = ta.scrollTop;
+    hl.scrollLeft = ta.scrollLeft;
+  }
+  const bal = root.querySelector('.mc-bal');
+  if (bal) {
+    const opens = (ta.value.match(/§[0-9a-f]/gi) || []).length;
+    const resets = (ta.value.match(/§r/gi) || []).length;
+    if (opens === 0 && resets === 0) {
+      bal.className = 'mc-bal';
+      bal.textContent = '';
+    } else if (opens === resets) {
+      bal.className = 'mc-bal ok';
+      bal.textContent = '§ balanced (' + opens + ')';
+    } else {
+      bal.className = 'mc-bal warn';
+      bal.textContent = opens + ' § / ' + resets + ' §r';
+    }
+  }
+}
+
+function setMcEditorValue(idOrEl, text) {
+  const ta = typeof idOrEl === 'string' ? document.getElementById(idOrEl) : idOrEl;
+  if (!ta) return;
+  ta.value = text || '';
+  syncMcEditor(ta);
+}
+
+function applyMcCode(ta, code) {
+  if (!ta || ta.disabled || !code) return;
+  const start = ta.selectionStart ?? ta.value.length;
+  const end = ta.selectionEnd ?? ta.value.length;
+  const before = ta.value.slice(0, start);
+  const sel = ta.value.slice(start, end);
+  const after = ta.value.slice(end);
+  const tag = '§' + code;
+  let nextVal = '';
+  let nextPos = start;
+  if (sel && code !== 'r') {
+    nextVal = before + tag + sel + '§r' + after;
+    nextPos = start + tag.length + sel.length + 2;
+  } else {
+    nextVal = before + tag + after;
+    nextPos = start + tag.length;
+  }
+  ta.value = nextVal;
+  ta.focus();
+  ta.setSelectionRange(nextPos, nextPos);
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function wireMcEditors(scope = document) {
+  scope.querySelectorAll('.mc-editor').forEach((ed) => {
+    if (ed.dataset.mcWired) return;
+    ed.dataset.mcWired = '1';
+    const ta = ed.querySelector('.mc-editor-ta');
+    const hl = ed.querySelector('.mc-editor-hl');
+    if (!ta) return;
+    syncMcEditor(ta);
+    ta.addEventListener('input', () => syncMcEditor(ta));
+    ta.addEventListener('scroll', () => {
+      if (hl) { hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; }
+    });
+    ed.querySelectorAll('.mc-chip').forEach((btn) => {
+      btn.addEventListener('mousedown', (e) => e.preventDefault());
+      btn.addEventListener('click', () => applyMcCode(ta, btn.dataset.mccode));
+    });
+    const picker = ed.querySelector('.mc-picker');
+    if (picker) {
+      picker.addEventListener('change', () => {
+        if (picker.value) {
+          applyMcCode(ta, picker.value);
+          picker.value = '';
+        }
+      });
+    }
+  });
 }
 
 function checkColorClient(key, enVal, trVal) {
@@ -3055,7 +3360,16 @@ function renderLangStudio() {
     const roAttr = (trData.readOnly || isLocked) ? ' disabled' : '';
     const phText = isLocked ? 'Synced automatically from Overworld (DIM0)' : 'Enter translation...';
     const inputEl = isComment
-      ? '<textarea class="tr-input' + (isDirty ? ' dirty' : '') + (liveErr ? ' bad' : '') + '" rows="2" data-key="' + esc(e.key) + '"' + roAttr + ' placeholder="' + phText + '">' + esc(curVal) + '</textarea>'
+      ? buildMcEditorHtml({
+          compact: true,
+          disabled: Boolean(trData.readOnly || isLocked),
+          wrapClass: (isDirty ? 'dirty' : '') + (liveErr ? ' bad' : ''),
+          taClass: 'tr-input' + (isDirty ? ' dirty' : '') + (liveErr ? ' bad' : ''),
+          dataKey: e.key,
+          rows: Math.max(3, Math.min(7, String(curVal || e.en || '').split('\\n').length + 1)),
+          placeholder: phText,
+          value: curVal,
+        })
       : '<input class="tr-input' + (isDirty ? ' dirty' : '') + (liveErr ? ' bad' : '') + '" data-key="' + esc(e.key) + '" value="' + esc(curVal) + '"' + roAttr + ' placeholder="' + phText + '">';
 
     const actionBtns = isLocked
@@ -3064,6 +3378,10 @@ function renderLangStudio() {
           '<button type="button" class="trCopyEn" data-key="' + esc(e.key) + '" style="padding:3px 8px;font-size:0.75rem">Copy EN</button>' +
           (e.expectedColors.length ? '<button type="button" class="trInsertTags" data-key="' + esc(e.key) + '" style="padding:3px 8px;font-size:0.75rem">+ ' + esc(e.expectedColors[0]) + '...§r</button>' : '')
         ));
+
+    const rightColLabel = trData.readOnly
+      ? 'Reference Text (Read-Only)'
+      : (isLocked ? 'Locked · Synced from Overworld (Read-Only)' : (isComment ? 'Translation (Editable · Live § Color Editor)' : 'Translation (Editable)'));
 
     html += '<div class="tr-entry' + (isLocked ? ' is-locked' : '') + '">' +
       '<div class="tr-entry-bar">' +
@@ -3074,12 +3392,13 @@ function renderLangStudio() {
         '</div>' +
       '</div>' +
       '<div class="tr-entry-cols">' +
-        '<div class="tr-en">' + renderMcColored(e.en) + '</div>' +
-        '<div>' + inputEl + '</div>' +
+        '<div><div class="ui-micro-label first"><span>English Source (Read-Only)</span></div><div class="tr-en">' + renderMcColored(e.en) + '</div></div>' +
+        '<div><div class="ui-micro-label first"><span>' + rightColLabel + '</span></div>' + inputEl + '</div>' +
       '</div>' +
     '</div>';
   }
   wrap.innerHTML = html;
+  wireMcEditors(wrap);
 
   document.getElementById('trClearFocusBtn')?.addEventListener('click', () => {
     trFocusedFamily = null;
@@ -3103,6 +3422,11 @@ function renderLangStudio() {
       inp.classList.toggle('dirty', trDirty.has(k));
       const errMsg = orig ? checkColorClient(k, orig.en, nextVal) : null;
       inp.classList.toggle('bad', Boolean(errMsg));
+      const mcWrap = inp.closest('.mc-editor');
+      if (mcWrap) {
+        mcWrap.classList.toggle('dirty', trDirty.has(k));
+        mcWrap.classList.toggle('bad', Boolean(errMsg));
+      }
       const errEl = wrap.querySelector('[data-errkey="' + CSS.escape(k) + '"]');
       if (errEl) errEl.textContent = errMsg || '';
       const pillEl = wrap.querySelector('[data-pillkey="' + CSS.escape(k) + '"]');
@@ -3626,7 +3950,7 @@ document.getElementById('trPatchDimsBtn').addEventListener('click', async () => 
     const res = await fetch('/api/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tool: 'sync-lang.mjs', args: ['--sync-dims', trData.locale, '--from', fromDim, '--apply'] }),
+      body: JSON.stringify({ tool: 'localization/sync-lang.mjs', args: ['--sync-dims', trData.locale, '--from', fromDim, '--apply'] }),
     });
     const out = await res.json();
     const outEl = document.getElementById('trUtilOut');
@@ -3724,9 +4048,15 @@ function populateMbSelectors() {
     mvTo.innerHTML = screenIds.filter((id) => id !== curId).map((id) => '<option value="' + esc(id) + '">' + esc(labelForScreen(id)) + '</option>').join('');
   }
   const dl = document.getElementById('mbTokenSuggestions');
+  const optNames = Object.keys(irisSchema.defaults || {}).sort();
   if (dl) {
-    const toks = ['<empty>', '<profile>', ...screenIds.filter((id) => id !== 'ROOT').map((id) => '[' + id + ']'), ...Object.keys(irisSchema.defaults || {}).sort()];
+    const toks = ['<empty>', '<profile>', ...screenIds.filter((id) => id !== 'ROOT').map((id) => '[' + id + ']'), ...optNames];
     dl.innerHTML = toks.map((t) => '<option value="' + esc(t) + '"></option>').join('');
+  }
+  const optDl = document.getElementById('mbOptionSuggestions');
+  if (optDl) {
+    const allTargets = [...screenIds.filter((id) => id !== 'ROOT').map((id) => '[' + id + ']'), ...optNames];
+    optDl.innerHTML = allTargets.map((t) => '<option value="' + esc(t) + '"></option>').join('');
   }
 }
 
@@ -3747,7 +4077,173 @@ function setMbTooltip(titleHtml, bodyText, statusCls, statusLabel, noteText) {
 }
 
 let mbDragIdx = null;
+let mbWasDragging = false;
 let mbViewMode = 'edit'; // 'edit' (drag-and-drop layout editor) | 'preview' (pure Iris preview)
+let mbActiveInspectorTab = 'screens';
+let evCurrentOption = null;
+let esCurrentScreen = null;
+
+function selectMbInspectorTab(tabName) {
+  const prevTab = mbActiveInspectorTab;
+  mbActiveInspectorTab = tabName || 'screens';
+  document.querySelectorAll('.mbTab').forEach((b) => b.classList.toggle('active', b.dataset.mbtab === mbActiveInspectorTab));
+  document.querySelectorAll('.mbPanel').forEach((p) => p.classList.toggle('hidden', p.id !== 'mb-panel-' + mbActiveInspectorTab));
+  if ((prevTab === 'value') !== (mbActiveInspectorTab === 'value')) {
+    renderMenuBuilder();
+  }
+}
+
+function loadEditScreen(screenId, switchTab = true) {
+  const cleanId = String(screenId || '').trim().replace(/^\\[|\\]$/g, '').replace(/^screen\\./, '');
+  if (!cleanId || cleanId === 'ROOT' || !irisSchema || !irisSchema.screens[cleanId]) return;
+  if (switchTab) selectMbInspectorTab('value');
+  evCurrentOption = null;
+  const scr = irisSchema.screens[cleanId];
+  const lookup = mbEnLookup || new Map();
+  const sl = lookup.get('screen.' + cleanId);
+  const sc = lookup.get('screen.' + cleanId + '.comment');
+  esCurrentScreen = {
+    id: cleanId,
+    label: sl ? sl.text : '',
+    comment: sc ? sc.text : '',
+    slots: scr.slots.length,
+    cols: scr.cols || 2,
+  };
+  document.getElementById('ev-pick').value = '[' + cleanId + ']';
+  const pillEl = document.getElementById('evKindPill');
+  if (pillEl) { pillEl.className = 'pill pass'; pillEl.textContent = 'SCREEN'; }
+  document.getElementById('evMetaWrap')?.classList.remove('hidden');
+  document.getElementById('evMetaBox').textContent = 'shaders/shaders.properties -> screen.' + cleanId + ' · ' + esCurrentScreen.slots + '/' + (esCurrentScreen.cols * 8) + ' slots (' + esCurrentScreen.cols + 'x8)';
+  document.getElementById('evFormBody')?.classList.add('hidden');
+  document.getElementById('esFormBody')?.classList.remove('hidden');
+  document.getElementById('es-label').value = esCurrentScreen.label;
+  setMcEditorValue('es-comment', esCurrentScreen.comment);
+  document.getElementById('es-rename').value = '';
+  document.querySelectorAll('#mbGrid .mb-card').forEach((c) => {
+    c.classList.toggle('is-selected', Boolean(c.dataset.sub && c.dataset.sub === cleanId));
+  });
+}
+
+async function execEditScreenMeta(apply) {
+  if (!esCurrentScreen) return alert('Select a screen first.');
+  const s = esCurrentScreen;
+  const args = ['--edit-meta', s.id];
+  if (val('es-label') !== s.label) args.push('--label', val('es-label'));
+  if (val('es-comment') !== s.comment) args.push('--comment', val('es-comment'));
+  const newId = val('es-rename').replace(/^\\[|\\]$/g, '').replace(/^screen\\./, '');
+  if (newId && newId !== s.id) args.push('--rename', newId);
+  if (apply) args.push('--apply');
+  await runMenuWorkspaceTool('menus/manage-screens.mjs', args, apply);
+  if (apply) loadEditScreen(newId || s.id, false);
+}
+
+async function loadEditOption(optName, switchTab = true) {
+  const clean = String(optName || '').trim();
+  if (!clean) return;
+  const sm = clean.match(/^\\[([A-Za-z0-9_]+)\\]$/);
+  if (sm) { loadEditScreen(sm[1], switchTab); return; }
+  if (irisSchema && irisSchema.screens && irisSchema.screens[clean] && clean !== 'ROOT' && !(irisSchema.defaults && Object.prototype.hasOwnProperty.call(irisSchema.defaults, clean))) {
+    loadEditScreen(clean, switchTab);
+    return;
+  }
+  if (switchTab) selectMbInspectorTab('value');
+  esCurrentScreen = null;
+  document.getElementById('esFormBody')?.classList.add('hidden');
+  const pickEl = document.getElementById('ev-pick');
+  if (pickEl) pickEl.value = clean;
+  const metaWrap = document.getElementById('evMetaWrap');
+  const metaEl = document.getElementById('evMetaBox');
+  const bodyEl = document.getElementById('evFormBody');
+  const pillEl = document.getElementById('evKindPill');
+  if (metaWrap) metaWrap.classList.remove('hidden');
+  if (metaEl) metaEl.textContent = 'Loading ' + clean + '...';
+  try {
+    const res = await fetch('/api/option-detail?name=' + encodeURIComponent(clean));
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      evCurrentOption = null;
+      if (pillEl) { pillEl.className = 'pill fail'; pillEl.textContent = 'NOT FOUND'; }
+      if (metaEl) metaEl.textContent = data.error || ('Option "' + clean + '" not found.');
+      if (bodyEl) bodyEl.classList.add('hidden');
+      return;
+    }
+    evCurrentOption = data;
+    if (pillEl) {
+      pillEl.className = 'pill pass';
+      pillEl.textContent = (data.kind === 'const' ? ('CONST ' + (data.constType || '').toUpperCase()) : data.kind.toUpperCase()) + (data.isSlider ? ' · SLIDER' : '');
+    }
+    const profTxt = data.profileRefs && data.profileRefs.length
+      ? ('\\nProfiles: ' + data.profileRefs.map((p) => p.profile + ':' + p.value).join(', '))
+      : '';
+    const valCntTxt = data.values ? (' · ' + data.values.length + ' values') : '';
+    if (metaEl) metaEl.textContent = data.file + ':' + data.line + valCntTxt + profTxt;
+    if (bodyEl) bodyEl.classList.remove('hidden');
+
+    document.getElementById('ev-default').value = data.defaultValue || '';
+    const isToggle = data.kind === 'toggle';
+    document.getElementById('evModeWrap')?.classList.toggle('hidden', isToggle);
+    document.getElementById('evSliderWrap')?.classList.toggle('hidden', isToggle);
+    document.getElementById('ev-mode').value = 'keep';
+    document.getElementById('ev-values').value = data.values ? data.values.join(' ') : '';
+    document.getElementById('ev-slider').checked = Boolean(data.isSlider);
+    document.getElementById('evSyncDimsWrap')?.classList.toggle('hidden', !data.isDimOption);
+    document.getElementById('ev-syncdims').checked = Boolean(data.isDimOption);
+    document.getElementById('ev-label').value = data.label || '';
+    setMcEditorValue('ev-comment', data.comment || '');
+    document.getElementById('ev-prefix').value = data.prefix || '';
+    document.getElementById('ev-suffix').value = data.suffix || '';
+    document.getElementById('ev-vlabels').value = (data.valueLabels || []).map((p) => p[0] + '=' + p[1]).join(', ');
+    document.getElementById('ev-rename').value = '';
+    syncOptionModeUI('ev');
+    document.querySelectorAll('#mbGrid .mb-card').forEach((c) => {
+      c.classList.toggle('is-selected', Boolean(c.dataset.opt && c.dataset.opt === data.name));
+    });
+  } catch (e) {
+    if (metaEl) metaEl.textContent = 'Error loading option: ' + String(e);
+  }
+}
+
+async function execEditOption(apply) {
+  if (!evCurrentOption) return alert('Load an option first (click Edit on any option card).');
+  const d = evCurrentOption;
+  const args = [d.name];
+  const nextDef = val('ev-default');
+  if (nextDef !== '' && nextDef !== String(d.defaultValue || '')) args.push('--default', nextDef);
+  const mode = val('ev-mode');
+  if (d.kind !== 'toggle' && mode !== 'keep') {
+    if (mode === 'values') {
+      if (val('ev-values')) args.push('--values', val('ev-values'));
+    } else if (mode === 'range') {
+      args.push('--start', val('ev-start'), '--end', val('ev-end'), '--step', val('ev-step'));
+      if (val('ev-decimals') !== '') args.push('--decimals', val('ev-decimals'));
+    } else if (mode === 'formula') {
+      args.push('--formula', val('ev-formula'), '--count', val('ev-count'), '--start-i', val('ev-starti') || '0');
+      if (val('ev-fdecimals') !== '') args.push('--decimals', val('ev-fdecimals'));
+    }
+  }
+  if (d.kind !== 'toggle') {
+    const nextSlider = chk('ev-slider');
+    if (nextSlider !== Boolean(d.isSlider)) args.push('--slider', nextSlider ? 'true' : 'false');
+  }
+  const syncDims = d.isDimOption && chk('ev-syncdims');
+  if (syncDims) args.push('--sync-dims');
+
+  const curVLabels = (d.valueLabels || []).map((p) => p[0] + '=' + p[1]).join(', ');
+  if (val('ev-label') !== (d.label || '')) args.push('--label', val('ev-label'));
+  if (val('ev-comment') !== (d.comment || '')) args.push('--comment', val('ev-comment'));
+  if (val('ev-prefix') !== (d.prefix || '')) args.push('--prefix', val('ev-prefix'));
+  if (val('ev-suffix') !== (d.suffix || '')) args.push('--suffix', val('ev-suffix'));
+  if (val('ev-vlabels') !== curVLabels) args.push('--value-labels', val('ev-vlabels'));
+  const renameId = val('ev-rename');
+  let reloadTarget = d.name;
+  if (renameId && renameId !== d.name) {
+    args.push('--rename', renameId);
+    reloadTarget = syncDims && d.dimPrefix ? (renameId.startsWith(d.dimPrefix + '_') ? renameId : (d.dimPrefix + '_' + renameId.replace(/^WORLD_/, ''))) : renameId;
+  }
+  if (apply) args.push('--apply');
+  await runMenuWorkspaceTool('menus/edit-option.mjs', args, apply);
+  if (apply) await loadEditOption(reloadTarget, false);
+}
 
 function setMbViewMode(mode) {
   mbViewMode = mode === 'preview' ? 'preview' : 'edit';
@@ -3861,7 +4357,10 @@ function renderMenuBuilder() {
         const subId = sm[1];
         const sl = lookup.get('screen.' + subId);
         const label = showTrans ? ((sl ? sl.text : subId) + '...') : ('[' + subId + ']');
-        return '<div class="iris-slot-row" data-slot-idx="' + idx + '"><button type="button" class="iris-btn is-screen mb-prev-screen" data-slot-idx="' + idx + '" data-sub="' + esc(subId) + '">' + esc(label) + '</button></div>';
+        const prevScEdit = mbActiveInspectorTab === 'value'
+          ? '<button type="button" class="iris-edit-btn mb-prev-edit-scr" data-sub="' + esc(subId) + '" title="Edit screen.' + esc(subId) + ' label, comment, or ID">&#9998;</button>'
+          : '';
+        return '<div class="iris-slot-row" data-slot-idx="' + idx + '"><button type="button" class="iris-btn is-screen mb-prev-screen" data-slot-idx="' + idx + '" data-sub="' + esc(subId) + '">' + esc(label) + '</button>' + prevScEdit + '</div>';
       }
       const lbl = lookup.get('option.' + tok);
       const curRaw = getIrisOptionCurrentVal(tok);
@@ -3869,6 +4368,9 @@ function renderMenuBuilder() {
       const labelTxt = showTrans ? (lbl ? lbl.text : tok) : tok;
       const vals = (irisSchema.valueLists && irisSchema.valueLists[tok]) || null;
       const isSlider = sliderSet.has(tok) && vals && vals.length >= 2;
+      const prevEditBtn = mbActiveInspectorTab === 'value'
+        ? '<button type="button" class="iris-edit-btn mb-prev-edit-opt" data-opt="' + esc(tok) + '" title="Edit ' + esc(tok) + ' values &amp; default">&#9998;</button>'
+        : '';
       if (isSlider) {
         let curIdx = vals.indexOf(String(curRaw));
         if (curIdx < 0) {
@@ -3883,9 +4385,10 @@ function renderMenuBuilder() {
             '<span class="iris-slider-label' + (!showTrans ? ' mono' : '') + '">' + esc(labelTxt) + (dispVal ? ': ' + esc(dispVal) : '') + '</span>' +
             '<input type="range" class="iris-range" min="0" max="' + (vals.length - 1) + '" step="1" value="' + curIdx + '" data-opt="' + esc(tok) + '" aria-label="' + esc(labelTxt) + '">' +
           '</div>' +
+          prevEditBtn +
         '</div>';
       }
-      return '<div class="iris-slot-row" data-slot-idx="' + idx + '"><button type="button" class="iris-btn mb-prev-opt' + (!showTrans ? ' mono' : '') + '" data-slot-idx="' + idx + '">' + esc(labelTxt) + (dispVal ? ': ' + esc(dispVal) : '') + '</button></div>';
+      return '<div class="iris-slot-row" data-slot-idx="' + idx + '"><button type="button" class="iris-btn mb-prev-opt' + (!showTrans ? ' mono' : '') + '" data-slot-idx="' + idx + '">' + esc(labelTxt) + (dispVal ? ': ' + esc(dispVal) : '') + '</button>' + prevEditBtn + '</div>';
     }).join('');
 
     const showPrevHover = (tok) => {
@@ -3965,6 +4468,18 @@ function renderMenuBuilder() {
         });
       }
     });
+    grid.querySelectorAll('.mb-prev-edit-opt').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        loadEditOption(btn.dataset.opt, true);
+      });
+    });
+    grid.querySelectorAll('.mb-prev-edit-scr').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        loadEditScreen(btn.dataset.sub, true);
+      });
+    });
     return;
   }
 
@@ -4008,15 +4523,21 @@ function renderMenuBuilder() {
       const subMax = subCols * 8;
       const title = showTrans ? (sl ? sl.text : subId) : ('[' + subId + ']');
       const subMeta = showTrans ? ('[' + subId + '] · ' + subCnt + '/' + subMax + ' (' + subCols + 'x8)') : (subCnt + '/' + subMax + ' slots (' + subCols + 'x8)');
-      return '<div class="mb-card is-screen" draggable="true" data-slot-idx="' + idx + '" data-sub="' + esc(subId) + '">' +
+      const isValueTab = mbActiveInspectorTab === 'value';
+      const selScCls = (isValueTab && esCurrentScreen && esCurrentScreen.id === subId) ? ' is-selected' : '';
+      const scEditBtn = isValueTab
+        ? '<button type="button" class="mb-open-btn mb-edit-scr-btn" draggable="false" data-sub="' + esc(subId) + '" title="Edit screen.' + esc(subId) + ' label, comment, or ID">&#9998; Edit</button>'
+        : '';
+      return '<div class="mb-card is-screen' + selScCls + '" draggable="true" data-slot-idx="' + idx + '" data-sub="' + esc(subId) + '">' +
         '<span class="mb-handle" title="Drag to reorder">&#8942;&#8942;</span>' +
         '<div class="mb-card-body">' +
           '<div class="mb-card-title' + (!showTrans ? ' mono' : '') + '">' + esc(title) + '</div>' +
           '<div class="mb-card-sub"><span class="mb-kind-tag">Screen</span><span class="mono">' + esc(subMeta) + '</span></div>' +
         '</div>' +
-        '<div class="mb-card-actions">' +
-          '<button type="button" class="mb-open-btn" data-sub="' + esc(subId) + '" title="Open screen.' + esc(subId) + '">Open &rarr;</button>' +
-          '<button type="button" class="mb-rm-btn" data-idx="' + idx + '" title="Remove link from this screen">&times;</button>' +
+        '<div class="mb-card-actions" draggable="false">' +
+          scEditBtn +
+          '<button type="button" class="mb-open-btn" draggable="false" data-sub="' + esc(subId) + '" title="Open screen.' + esc(subId) + '">Open &rarr;</button>' +
+          '<button type="button" class="mb-rm-btn" draggable="false" data-idx="' + idx + '" title="Remove link from this screen">&times;</button>' +
         '</div>' +
       '</div>';
     }
@@ -4027,14 +4548,20 @@ function renderMenuBuilder() {
     const kind = isSlider ? 'Slider' : (vals && vals.length === 2 && vals.includes('true') && vals.includes('false') ? 'Toggle' : 'Option');
     const title = showTrans ? (lbl ? lbl.text : tok) : tok;
     const subInfo = showTrans ? tok : (vals ? (vals.length + ' vals [' + vals[0] + '..' + vals[vals.length - 1] + ']') : 'option');
-    return '<div class="mb-card" draggable="true" data-slot-idx="' + idx + '">' +
+    const isValueTab = mbActiveInspectorTab === 'value';
+    const selCls = (isValueTab && evCurrentOption && evCurrentOption.name === tok) ? ' is-selected' : '';
+    const editBtnHtml = isValueTab
+      ? '<button type="button" class="mb-open-btn mb-edit-opt-btn" draggable="false" data-opt="' + esc(tok) + '" title="Edit ' + esc(tok) + ' values &amp; default">&#9998; Edit</button>'
+      : '';
+    return '<div class="mb-card' + selCls + '" draggable="true" data-slot-idx="' + idx + '" data-opt="' + esc(tok) + '" title="' + (isValueTab ? 'Click Edit (or card) to edit values · Drag to reorder' : 'Drag to reorder') + '">' +
       '<span class="mb-handle" title="Drag to reorder">&#8942;&#8942;</span>' +
       '<div class="mb-card-body">' +
         '<div class="mb-card-title' + (!showTrans ? ' mono' : '') + '">' + esc(title) + '</div>' +
         '<div class="mb-card-sub"><span class="mb-kind-tag">' + kind + '</span><span class="mono">' + esc(subInfo) + '</span></div>' +
       '</div>' +
-      '<div class="mb-card-actions">' +
-        '<button type="button" class="mb-rm-btn" data-idx="' + idx + '" title="Remove slot">&times;</button>' +
+      '<div class="mb-card-actions" draggable="false">' +
+        editBtnHtml +
+        '<button type="button" class="mb-rm-btn" draggable="false" data-idx="' + idx + '" title="Remove slot">&times;</button>' +
       '</div>' +
     '</div>';
   }).join('');
@@ -4086,11 +4613,23 @@ function renderMenuBuilder() {
         if (e.target.closest('button')) return;
         openSubScreen(card.dataset.sub);
       });
+    } else if (card.dataset.opt) {
+      card.addEventListener('click', (e) => {
+        if (mbActiveInspectorTab !== 'value' || mbWasDragging || e.target.closest('button')) return;
+        loadEditOption(card.dataset.opt, false);
+      });
+    }
+
+    const actionsBox = card.querySelector('.mb-card-actions');
+    if (actionsBox) {
+      actionsBox.addEventListener('mouseenter', () => { card.draggable = false; });
+      actionsBox.addEventListener('mouseleave', () => { card.draggable = true; });
     }
 
     card.addEventListener('dragstart', (e) => {
-      if (e.target.closest('button')) { e.preventDefault(); return; }
+      if (e.target.closest('button') || e.target.closest('.mb-card-actions')) { e.preventDefault(); return; }
       mbDragIdx = idx;
+      mbWasDragging = true;
       card.classList.add('dragging');
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = 'move';
@@ -4124,14 +4663,34 @@ function renderMenuBuilder() {
     });
     card.addEventListener('dragend', () => {
       mbDragIdx = null;
+      setTimeout(() => { mbWasDragging = false; }, 50);
       grid.querySelectorAll('.mb-card').forEach((c) => c.classList.remove('dragging', 'drag-over'));
     });
   });
 
-  grid.querySelectorAll('.mb-open-btn').forEach((btn) => {
+  grid.querySelectorAll('.mb-card-actions button').forEach((btn) => {
+    btn.addEventListener('mousedown', (e) => e.stopPropagation());
+    btn.addEventListener('dragstart', (e) => { e.preventDefault(); e.stopPropagation(); });
+  });
+
+  grid.querySelectorAll('.mb-open-btn:not(.mb-edit-opt-btn):not(.mb-edit-scr-btn)').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       openSubScreen(btn.dataset.sub);
+    });
+  });
+
+  grid.querySelectorAll('.mb-edit-scr-btn').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      loadEditScreen(btn.dataset.sub, false);
+    });
+  });
+
+  grid.querySelectorAll('.mb-edit-opt-btn').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      loadEditOption(btn.dataset.opt, false);
     });
   });
 
@@ -4173,16 +4732,22 @@ async function runMenuWorkspaceTool(tool, args, confirmApply = false) {
 }
 
 function runMenuTool(args, confirmApply = false) {
-  return runMenuWorkspaceTool('manage-screens.mjs', args, confirmApply);
+  return runMenuWorkspaceTool('menus/manage-screens.mjs', args, confirmApply);
 }
 
 document.querySelectorAll('.mbTab').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.mbTab').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    document.querySelectorAll('.mbPanel').forEach((p) => p.classList.add('hidden'));
-    document.getElementById('mb-panel-' + btn.dataset.mbtab)?.classList.remove('hidden');
-  });
+  btn.addEventListener('click', () => selectMbInspectorTab(btn.dataset.mbtab));
+});
+document.getElementById('evLoadBtn').addEventListener('click', () => loadEditOption(val('ev-pick'), true));
+document.getElementById('ev-pick').addEventListener('change', () => {
+  const name = val('ev-pick');
+  if (!name) return;
+  if (/^\\[[A-Za-z0-9_]+\\]$/.test(name) || (irisSchema && irisSchema.defaults && Object.prototype.hasOwnProperty.call(irisSchema.defaults, name))) {
+    loadEditOption(name, true);
+  }
+});
+document.getElementById('ev-pick').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); loadEditOption(val('ev-pick'), true); }
 });
 
 function execCreateScreen(apply) {
@@ -4431,6 +4996,7 @@ es.onerror = () => {
   pill.innerHTML = '<span class="dot"></span><span>RECONNECTING</span>';
 };
 fetch('/api/status').then((r) => r.json()).then((d) => { state = d; render(); });
+wireMcEditors(document);
 loadLangList(null, false);
 loadTermLogs();
 loadGlslSpecInfo();
@@ -4553,6 +5119,18 @@ if (!NO_HTTP) {
             res.end(JSON.stringify(inspectPackArchitecture(ROOT)));
             return;
         }
+        if (url.pathname === '/api/option-detail' && req.method === 'GET') {
+            const optName = String(url.searchParams.get('name') || '').trim();
+            const info = optName ? inspectOption(ROOT, optName) : null;
+            if (!info) {
+                res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ error: `Option "${optName}" not found in GLSL declarations.` }));
+                return;
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify(info));
+            return;
+        }
         if (url.pathname === '/api/logs/clear' && req.method === 'POST') {
             terminalLogs.length = 0;
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -4611,7 +5189,7 @@ if (!NO_HTTP) {
     });
 
     server.listen(PORT, HOST, () => {
-        console.log(`Live verification server running at http://${HOST}:${PORT}`);
+        console.log(`Shader Developer Toolkit v${TOOLKIT_VERSION} — Live verification server running at http://${HOST}:${PORT}`);
         console.log(`Watching shaders/, .docs/, DOCUMENTATION.md, CONTRIBUTION.md, tools/pack.config.json (Ctrl+C to stop)\n`);
         setImmediate(() => executeScan(['startup']));
     });

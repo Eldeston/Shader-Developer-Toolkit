@@ -10,28 +10,28 @@
  *
  * Examples:
  *   # List defined IDs and free gaps inside a range
- *   node tools/shift-ids.mjs --list --range 12500..12599
+ *   node tools/pipeline/shift-ids.mjs --list --range 12500..12599
  *
  *   # Open 2 ID slots at 12505 (shifts 12505..12599 -> 12507..12601) and insert a new block ID
- *   node tools/shift-ids.mjs --at 12505 --count 2 --to 12599 --create "minecraft:calibrated_sculk_sensor" --comment "New material"
+ *   node tools/pipeline/shift-ids.mjs --at 12505 --count 2 --to 12599 --create "minecraft:calibrated_sculk_sensor" --comment "New material"
  *
  *   # Shift a single ID or a range by a signed delta (e.g. close a gap with --by -1)
- *   node tools/shift-ids.mjs --from 12506 --to 12521 --by -1
+ *   node tools/pipeline/shift-ids.mjs --from 12506 --to 12521 --by -1
  *
  *   # Same for entity.properties:
- *   node tools/shift-ids.mjs --type entity --at 20101 --count 1 --to 20199
+ *   node tools/pipeline/shift-ids.mjs --type entity --at 20101 --count 1 --to 20199
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArgs, loadPackConfig } from './lib/pack-config.mjs';
+import { parseArgs, loadPackConfig } from '../lib/pack-config.mjs';
 
 const MAX_ID = 32767;
 const { flags } = parseArgs(process.argv.slice(2));
 
 if (flags.help || flags.h) {
     console.log(`Usage:
-  node tools/shift-ids.mjs [--type block|entity] [mode] [options]
+  node tools/pipeline/shift-ids.mjs [--type block|entity] [mode] [options]
 
 Inspection modes:
   --list [--range A..B]        List defined IDs (and gaps) in block.properties / entity.properties
@@ -223,7 +223,7 @@ if (flags.delete !== undefined) {
     if (apply) {
         const nextLines = [...propLines.slice(0, blockStart), ...propLines.slice(removeEnd + 1)];
         fs.writeFileSync(propFile, nextLines.join(propEol), 'utf8');
-        console.log(`\nDeleted ${idType}.${delId}! Run "node tools/validate-pack.mjs" to verify.`);
+        console.log(`\nDeleted ${idType}.${delId}! Run "node tools/pack/validate-pack.mjs" to verify.`);
     } else {
         console.log('\n[DRY RUN] No files were modified. Re-run with --apply to delete.');
     }
@@ -449,5 +449,5 @@ if (idMap.size > 0) {
 if (!apply) {
     console.log('\n[DRY RUN] No files were modified. Re-run with --apply to execute.');
 } else {
-    console.log('\nDone! Run "node tools/validate-pack.mjs" to verify all IDs and GLSL references.');
+    console.log('\nDone! Run "node tools/pack/validate-pack.mjs" to verify all IDs and GLSL references.');
 }

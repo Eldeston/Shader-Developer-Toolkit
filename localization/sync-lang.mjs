@@ -17,22 +17,23 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArgs, loadPackConfig } from './lib/pack-config.mjs';
+import { parseArgs, loadPackConfig } from '../lib/pack-config.mjs';
+import { encodeLangValue, decodeLangValue } from '../lib/mc-format.mjs';
 
 const { flags } = parseArgs(process.argv.slice(2));
 
 if (flags.help || flags.h) {
     console.log(`Usage:
-  node tools/sync-lang.mjs --status [--source en_US]
-  node tools/sync-lang.mjs --audit-source [--limit 30]
-  node tools/sync-lang.mjs --check <locale|all|en_US> [--list-missing] [--list-obsolete] [--limit 30]
-  node tools/sync-lang.mjs --init <locale> [--no-todo] [--overwrite] [--apply]
-  node tools/sync-lang.mjs --sync <locale> [--no-todo] [--prune-obsolete] [--bump-version] [--apply]
-  node tools/sync-lang.mjs --auto-upgrade <locale> [--from DIM0] [--overwrite-existing] [--apply]
-  node tools/sync-lang.mjs --sync-dims <locale|all> [--from DIM0] [--only-missing] [--apply]
-  node tools/sync-lang.mjs --sync <locale> --export-missing <outFile> [--apply]
-  node tools/sync-lang.mjs --merge <inFile> --into <locale> [--overwrite-existing] [--apply]
-  node tools/sync-lang.mjs --clone-dim <locale> --from DIM0 --to DIMn5 \\
+  node tools/localization/sync-lang.mjs --status [--source en_US]
+  node tools/localization/sync-lang.mjs --audit-source [--limit 30]
+  node tools/localization/sync-lang.mjs --check <locale|all|en_US> [--list-missing] [--list-obsolete] [--limit 30]
+  node tools/localization/sync-lang.mjs --init <locale> [--no-todo] [--overwrite] [--apply]
+  node tools/localization/sync-lang.mjs --sync <locale> [--no-todo] [--prune-obsolete] [--bump-version] [--apply]
+  node tools/localization/sync-lang.mjs --auto-upgrade <locale> [--from DIM0] [--overwrite-existing] [--apply]
+  node tools/localization/sync-lang.mjs --sync-dims <locale|all> [--from DIM0] [--only-missing] [--apply]
+  node tools/localization/sync-lang.mjs --sync <locale> --export-missing <outFile> [--apply]
+  node tools/localization/sync-lang.mjs --merge <inFile> --into <locale> [--overwrite-existing] [--apply]
+  node tools/localization/sync-lang.mjs --clone-dim <locale> --from DIM0 --to DIMn5 \\
       --from-name "<Src Name>" --to-name "<Dest Name>" \\
       [--from-in "<in Src>"] [--to-in "<in Dest>"] [--overwrite-existing] [--apply]
 
@@ -101,11 +102,18 @@ function parseLangFile(filePath) {
             if (line.trim() !== '') prevWasTodo = false;
             continue;
         }
-        const [, indent, key, rawVal] = km;
-        const value = rawVal.replace(/^ /, '');
+        const [, indent, key, rawFirst] = km;
+        let rawVal = rawFirst.replace(/^ /, '');
+        let endIdx = i;
+        while (/(?<!\\)\\[ \t]*$/.test(rawVal) && endIdx + 1 < lines.length) {
+            endIdx++;
+            rawVal = rawVal.replace(/\\[ \t]*$/, '') + lines[endIdx].replace(/^[ \t]+/, '');
+        }
+        const value = decodeLangValue(rawVal);
         if (entries.has(key)) duplicateKeys.push({ key, line: i + 1 });
         if (prevWasTodo) todoKeys.add(key);
-        entries.set(key, { value, line: i + 1, indent, rawLine: line, isTodo: prevWasTodo });
+        entries.set(key, { value, rawValue: rawVal, line: i + 1, endLine: endIdx + 1, indent, rawLine: lines.slice(i, endIdx + 1).join(eol), isTodo: prevWasTodo });
+        i = endIdx;
         prevWasTodo = false;
     }
 
@@ -122,6 +130,35 @@ function parseLangFile(filePath) {
         duplicateKeys,
         todoCount,
     };
+}
+
+function formatObsoleteComment(key, val) {
+    return `# ${key} = ${String(val).replace(/\r?\n/g, '\\n')}`;
+}
+
+function renderLangFromSource(srcObj, { version, onKey }) {
+    const outLines = [];
+    let versionWritten = false;
+    for (let i = 0; i < srcObj.lines.length; i++) {
+        const line = srcObj.lines[i];
+        if (version && !versionWritten && /^\s*##\s*Language\s+format\s+v\d+(?:\.\d+)*(?:\.[ib])?/i.test(line)) {
+            outLines.push(`## Language format ${version}`);
+            versionWritten = true;
+            continue;
+        }
+        const km = line.match(/^([ \t]*)([A-Za-z0-9_.-]+)\s*=(.*)$/);
+        if (!km) {
+            outLines.push(line);
+            continue;
+        }
+        const [, indent, key] = km;
+        const sEntry = srcObj.entries.get(key);
+        const endIdx = sEntry && sEntry.endLine ? (sEntry.endLine - 1) : i;
+        const rawBlock = srcObj.lines.slice(i, endIdx + 1).join(srcObj.eol);
+        onKey({ indent, key, sEntry, rawBlock, outLines });
+        i = endIdx;
+    }
+    return outLines;
 }
 
 function extractColorCodes(val) {
@@ -366,7 +403,7 @@ if (flags.sync) {
         const missingSet = new Set(report.missing);
         const exportLines = [
             `## Missing keys for ${locale}.lang vs ${sourceLocale}.lang (${src.formatVersion || 'unversioned'})`,
-            `## Translate the values below, then run: node tools/sync-lang.mjs --merge ${path.relative(cfg.rootDir, outPath).replace(/\\/g, '/')} --into ${locale} --apply`,
+            `## Translate the values below, then run: node tools/localization/sync-lang.mjs --merge ${path.relative(cfg.rootDir, outPath).replace(/\\/g, '/')} --into ${locale} --apply`,
             '',
         ];
         for (const line of src.lines) {
@@ -387,32 +424,20 @@ if (flags.sync) {
 
     // Build synced file following en_US.lang structure while keeping all existing translations
     // Always upgrade schema version to source base: .i if incomplete, .b if complete with formatting/color issues
-    const outLines = [];
     const nextVer = computeTargetFormatVersion(src.formatVersion, report.missing.length, report.colorIssues.length, Boolean(flags['bump-version']));
-    let versionWritten = false;
-
-    for (const line of src.lines) {
-        if (!versionWritten && /^\s*##\s*Language\s+format\s+v\d+(?:\.\d+)*(?:\.[ib])?/i.test(line)) {
-            outLines.push(`## Language format ${nextVer}`);
-            versionWritten = true;
-            continue;
-        }
-        const km = line.match(/^([ \t]*)([A-Za-z0-9_.-]+)\s*=(.*)$/);
-        if (!km) {
-            outLines.push(line);
-            continue;
-        }
-        const [, indent, key] = km;
-        const existing = target.entries.get(key);
-        const sEntry = src.entries.get(key);
-        const isUntranslatedStub = existing && existing.isTodo && sEntry && existing.value === sEntry.value;
-        if (existing && !isUntranslatedStub) {
-            outLines.push(`${indent}${key} = ${existing.value}`);
-        } else {
-            if (addTodo) outLines.push(`${indent}# TODO: translate`);
-            outLines.push(line);
-        }
-    }
+    const outLines = renderLangFromSource(src, {
+        version: nextVer,
+        onKey: ({ indent, key, sEntry, rawBlock, outLines: out }) => {
+            const existing = target.entries.get(key);
+            const isUntranslatedStub = existing && existing.isTodo && sEntry && existing.value === sEntry.value;
+            if (existing && !isUntranslatedStub) {
+                out.push(`${indent}${key} = ${encodeLangValue(existing.value, indent, src.eol)}`);
+            } else {
+                if (addTodo) out.push(`${indent}# TODO: translate`);
+                out.push(rawBlock);
+            }
+        },
+    });
 
     if (!pruneObsolete && report.obsolete.length > 0) {
         outLines.push(
@@ -420,7 +445,7 @@ if (flags.sync) {
             '## [OBSOLETE KEYS — removed or renamed in en_US.lang; review and delete once migrated]',
         );
         for (const key of report.obsolete) {
-            outLines.push(`# ${key} = ${target.entries.get(key).value}`);
+            outLines.push(formatObsoleteComment(key, target.entries.get(key).value));
         }
     }
 
@@ -433,12 +458,12 @@ if (flags.sync) {
         : (nextVer.endsWith('.b') ? `(complete, ${report.colorIssues.length} color/formatting issue(s))` : '(complete & clean)');
     console.log(`  Format header: ${target.formatVersion || '(none)'} -> ${nextVer} ${verNote}`);
     if (report.colorIssues.length > 0) {
-        console.log(`  [WARN] ${report.colorIssues.length} existing color-tag issue(s) — run "node tools/sync-lang.mjs --check ${locale}" to inspect.`);
+        console.log(`  [WARN] ${report.colorIssues.length} existing color-tag issue(s) — run "node tools/localization/sync-lang.mjs --check ${locale}" to inspect.`);
     }
 
     if (apply) {
         fs.writeFileSync(targetPath, content, 'utf8');
-        console.log(`\nSynced shaders/lang/${locale}.lang! Run "node tools/sync-lang.mjs --check ${locale}" to verify.`);
+        console.log(`\nSynced shaders/lang/${locale}.lang! Run "node tools/localization/sync-lang.mjs --check ${locale}" to verify.`);
     } else {
         console.log('\n[DRY RUN] No files modified. Re-run with --apply to write.');
     }
@@ -494,31 +519,22 @@ if (flags.merge) {
 
     // Rewrite target in en_US.lang order, preserving existing translations + newly merged ones
     const remainingMissing = [];
-    const outLines = [];
-    for (const line of src.lines) {
-        const km = line.match(/^([ \t]*)([A-Za-z0-9_.-]+)\s*=(.*)$/);
-        if (!km) {
-            outLines.push(line);
-            continue;
-        }
-        const [, indent, key] = km;
-        if (mergedMap.has(key)) {
-            outLines.push(`${indent}${key} = ${mergedMap.get(key).value}`);
-        } else {
-            remainingMissing.push(key);
-            if (!flags['no-todo']) outLines.push(`${indent}# TODO: translate`);
-            outLines.push(line);
-        }
+    for (const k of src.entries.keys()) {
+        if (!mergedMap.has(k)) remainingMissing.push(k);
     }
-
     const mergeColorErrs = countMapColorIssues(src.entries, mergedMap);
     const mergeVer = computeTargetFormatVersion(src.formatVersion, remainingMissing.length, mergeColorErrs, Boolean(flags['bump-version']));
-    for (let i = 0; i < outLines.length; i++) {
-        if (/^\s*##\s*Language\s+format\s+v\d+(?:\.\d+)*(?:\.[ib])?/i.test(outLines[i])) {
-            outLines[i] = `## Language format ${mergeVer}`;
-            break;
-        }
-    }
+    const outLines = renderLangFromSource(src, {
+        version: mergeVer,
+        onKey: ({ indent, key, rawBlock, outLines: out }) => {
+            if (mergedMap.has(key)) {
+                out.push(`${indent}${key} = ${encodeLangValue(mergedMap.get(key).value, indent, src.eol)}`);
+            } else {
+                if (!flags['no-todo']) out.push(`${indent}# TODO: translate`);
+                out.push(rawBlock);
+            }
+        },
+    });
 
     console.log(`Mode: ${apply ? 'APPLY' : 'DRY RUN'} | Merging ${path.relative(cfg.rootDir, inPath).replace(/\\/g, '/')} -> shaders/lang/${locale}.lang`);
     console.log(`  Merged: ${applied} key(s) | Skipped existing: ${skippedExisting} | Unknown keys ignored: ${skippedUnknown} | Remaining missing: ${remainingMissing.length} | Format: ${mergeVer}`);
@@ -526,7 +542,7 @@ if (flags.merge) {
     if (apply && applied > 0) {
         const content = outLines.join(src.eol).replace(/[\r\n]+$/, '') + (cfg.trailingNewline ? src.eol : '');
         fs.writeFileSync(targetPath, content, 'utf8');
-        console.log(`\nMerged into shaders/lang/${locale}.lang! Run "node tools/sync-lang.mjs --check ${locale}" to verify.`);
+        console.log(`\nMerged into shaders/lang/${locale}.lang! Run "node tools/localization/sync-lang.mjs --check ${locale}" to verify.`);
     } else if (!apply) {
         console.log('\n[DRY RUN] No files modified. Re-run with --apply to merge.');
     }
@@ -546,7 +562,7 @@ if (flags['clone-dim']) {
     const toIn = flags['to-in'] ? String(flags['to-in']) : toName;
 
     if (!fromDim || !toDim || !fromName || !toName || !/^DIM[A-Za-z0-9]+$/.test(fromDim) || !/^DIM[A-Za-z0-9]+$/.test(toDim)) {
-        console.error('Error: Usage: node tools/sync-lang.mjs --clone-dim <locale> --from DIM0 --to DIMn5 --from-name "<Overworld>" --to-name "<Undergarden>" [--from-in "<in Overworld>"] [--to-in "<in Undergarden>"] [--apply]');
+        console.error('Error: Usage: node tools/localization/sync-lang.mjs --clone-dim <locale> --from DIM0 --to DIMn5 --from-name "<Overworld>" --to-name "<Undergarden>" [--from-in "<in Overworld>"] [--to-in "<in Undergarden>"] [--apply]');
         process.exit(1);
     }
     if (locale === sourceLocale) {
@@ -602,26 +618,16 @@ if (flags['clone-dim']) {
     if (apply) {
         const merged = new Map(target.entries);
         for (const [k, v] of cloned) merged.set(k, { value: v });
-        const outLines = [];
-        for (const line of src.lines) {
-            const km = line.match(/^([ \t]*)([A-Za-z0-9_.-]+)\s*=(.*)$/);
-            if (!km) {
-                outLines.push(line);
-                continue;
-            }
-            const [, indent, key] = km;
-            if (merged.has(key)) outLines.push(`${indent}${key} = ${merged.get(key).value}`);
-            else outLines.push(line);
-        }
         const cloneMissing = [...src.entries.keys()].filter((k) => !merged.has(k)).length;
         const cloneColorErrs = countMapColorIssues(src.entries, merged);
         const cloneVer = computeTargetFormatVersion(src.formatVersion, cloneMissing, cloneColorErrs, Boolean(flags['bump-version']));
-        for (let i = 0; i < outLines.length; i++) {
-            if (/^\s*##\s*Language\s+format\s+v\d+(?:\.\d+)*(?:\.[ib])?/i.test(outLines[i])) {
-                outLines[i] = `## Language format ${cloneVer}`;
-                break;
-            }
-        }
+        const outLines = renderLangFromSource(src, {
+            version: cloneVer,
+            onKey: ({ indent, key, rawBlock, outLines: out }) => {
+                if (merged.has(key)) out.push(`${indent}${key} = ${encodeLangValue(merged.get(key).value, indent, src.eol)}`);
+                else out.push(rawBlock);
+            },
+        });
         const content = outLines.join(src.eol).replace(/[\r\n]+$/, '') + (cfg.trailingNewline ? src.eol : '');
         fs.writeFileSync(targetPath, content, 'utf8');
         console.log(`\nPopulated ${cloned.size} key(s) in shaders/lang/${locale}.lang! Review wording for natural grammar, then run --check ${locale}.`);
@@ -732,26 +738,16 @@ if (flags['sync-dims']) {
         }
 
         if (apply && patchedCount > 0) {
-            const outLines = [];
-            let verWritten = false;
-            for (const line of src.lines) {
-                if (!verWritten && /^\s*##\s*Language\s+format\s+v\d+(?:\.\d+)*(?:\.[ib])?/i.test(line)) {
-                    outLines.push(`## Language format ${syncDimVer}`);
-                    verWritten = true;
-                    continue;
-                }
-                const km = line.match(/^([ \t]*)([A-Za-z0-9_.-]+)\s*=(.*)$/);
-                if (!km) {
-                    outLines.push(line);
-                    continue;
-                }
-                const [, indent, key] = km;
-                if (merged.has(key)) outLines.push(`${indent}${key} = ${merged.get(key)}`);
-            }
+            const outLines = renderLangFromSource(src, {
+                version: syncDimVer,
+                onKey: ({ indent, key, outLines: out }) => {
+                    if (merged.has(key)) out.push(`${indent}${key} = ${encodeLangValue(merged.get(key), indent, src.eol)}`);
+                },
+            });
             const obsolete = [...target.entries.keys()].filter((k) => !src.entries.has(k));
             if (obsolete.length > 0 && !flags['prune-obsolete']) {
                 outLines.push('', '## [OBSOLETE KEYS — removed or renamed in en_US.lang; review and delete once migrated]');
-                for (const k of obsolete) outLines.push(`# ${k} = ${target.entries.get(k).value}`);
+                for (const k of obsolete) outLines.push(formatObsoleteComment(k, target.entries.get(k).value));
             }
             const content = outLines.join(src.eol).replace(/[\r\n]+$/, '') + (cfg.trailingNewline ? src.eol : '');
             fs.writeFileSync(targetPath, content, 'utf8');
@@ -919,31 +915,21 @@ if (flags['auto-upgrade']) {
     }
 
     if (apply && (totalUpgraded > 0 || schemaChanged)) {
-        const outLines = [];
-        let verWritten = false;
-        for (const line of src.lines) {
-            if (!verWritten && /^\s*##\s*Language\s+format\s+v\d+(?:\.\d+)*(?:\.[ib])?/i.test(line)) {
-                outLines.push(`## Language format ${upgVer}`);
-                verWritten = true;
-                continue;
-            }
-            const km = line.match(/^([ \t]*)([A-Za-z0-9_.-]+)\s*=(.*)$/);
-            if (!km) {
-                outLines.push(line);
-                continue;
-            }
-            const [, indent, key] = km;
-            if (merged.has(key)) outLines.push(`${indent}${key} = ${merged.get(key)}`);
-        }
+        const outLines = renderLangFromSource(src, {
+            version: upgVer,
+            onKey: ({ indent, key, outLines: out }) => {
+                if (merged.has(key)) out.push(`${indent}${key} = ${encodeLangValue(merged.get(key), indent, src.eol)}`);
+            },
+        });
         // Keep obsolete keys commented at EOF so nothing is lost
         const obsolete = [...target.entries.keys()].filter((k) => !src.entries.has(k));
         if (obsolete.length > 0 && !flags['prune-obsolete']) {
             outLines.push('', '## [OBSOLETE KEYS — removed or renamed in en_US.lang; review and delete once migrated]');
-            for (const k of obsolete) outLines.push(`# ${k} = ${target.entries.get(k).value}`);
+            for (const k of obsolete) outLines.push(formatObsoleteComment(k, target.entries.get(k).value));
         }
         const content = outLines.join(src.eol).replace(/[\r\n]+$/, '') + (cfg.trailingNewline ? src.eol : '');
         fs.writeFileSync(targetPath, content, 'utf8');
-        console.log(`\nAuto-upgraded shaders/lang/${locale}.lang! Review dimension wording and run "node tools/sync-lang.mjs --check ${locale}".`);
+        console.log(`\nAuto-upgraded shaders/lang/${locale}.lang! Review dimension wording and run "node tools/localization/sync-lang.mjs --check ${locale}".`);
     } else if (!apply) {
         console.log('\n[DRY RUN] No files modified. Re-run with --apply to write auto-upgraded keys.');
     }
@@ -1031,6 +1017,6 @@ for (const loc of locales) {
     );
 }
 console.log('\nTips:');
-console.log('  Inspect details : node tools/sync-lang.mjs --check <locale> --list-missing --list-obsolete');
-console.log('  Update a locale : node tools/sync-lang.mjs --sync <locale> [--apply]');
-console.log('  New language    : node tools/sync-lang.mjs --init <ll_CC> [--apply]');
+console.log('  Inspect details : node tools/localization/sync-lang.mjs --check <locale> --list-missing --list-obsolete');
+console.log('  Update a locale : node tools/localization/sync-lang.mjs --sync <locale> [--apply]');
+console.log('  New language    : node tools/localization/sync-lang.mjs --init <ll_CC> [--apply]');

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Shader Dev & Community Toolkit — GLSL Specification Manager (tools/set-glsl.mjs)
+ * Shader Dev & Community Toolkit — GLSL Specification Manager (tools/pipeline/set-glsl.mjs)
  *
  * Audits and updates the shaderpack's GLSL version/profile specification in tools/pack.config.json
  * (and optionally rewrites #version headers across existing shaders).
@@ -10,36 +10,36 @@
  * without altering shader logic — fixing breaking code stays in the developer's hands.
  *
  * Usage:
- *   node tools/set-glsl.mjs --status
- *   node tools/set-glsl.mjs --to "430 compatibility"                         # dry-run audit
- *   node tools/set-glsl.mjs --to "430 compatibility" --update-headers --apply
- *   node tools/set-glsl.mjs --to "460 core" --update-headers --force --apply
+ *   node tools/pipeline/set-glsl.mjs --status
+ *   node tools/pipeline/set-glsl.mjs --to "430 compatibility"                         # dry-run audit
+ *   node tools/pipeline/set-glsl.mjs --to "430 compatibility" --update-headers --apply
+ *   node tools/pipeline/set-glsl.mjs --to "460 core" --update-headers --force --apply
  *
  * Safe dry-run by default! Pass --apply to write changes.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArgs, loadPackConfig, resolvePackConfigPath } from './lib/pack-config.mjs';
+import { parseArgs, loadPackConfig, resolvePackConfigPath } from '../lib/pack-config.mjs';
 import {
     VALID_GLSL_VERSIONS,
     parseStrictGlslSpec,
     getSpecCapabilities,
     auditGlslMigration,
-} from './lib/glsl-spec.mjs';
+} from '../lib/glsl-spec.mjs';
 
 const { flags, positional } = parseArgs(process.argv.slice(2));
 
 if (flags.help || flags.h) {
     console.log(`Usage:
-  node tools/set-glsl.mjs --status
-  node tools/set-glsl.mjs --to "<version> [profile]" [--update-headers] [--force] [--apply]
+  node tools/pipeline/set-glsl.mjs --status
+  node tools/pipeline/set-glsl.mjs --to "<version> [profile]" [--update-headers] [--force] [--apply]
 
 Examples:
-  node tools/set-glsl.mjs --status
-  node tools/set-glsl.mjs --to "410 compatibility"
-  node tools/set-glsl.mjs --to "430 compatibility" --update-headers --apply
-  node tools/set-glsl.mjs --to "330 core" --apply --force
+  node tools/pipeline/set-glsl.mjs --status
+  node tools/pipeline/set-glsl.mjs --to "410 compatibility"
+  node tools/pipeline/set-glsl.mjs --to "430 compatibility" --update-headers --apply
+  node tools/pipeline/set-glsl.mjs --to "330 core" --apply --force
 
 Options:
   --status            Show current GLSL spec and allowed program stages
@@ -146,7 +146,7 @@ if (audit.guards.length > 0 && !force) {
 const configPath = resolvePackConfigPath(cfg.rootDir, flags);
 
 if (!fs.existsSync(configPath)) {
-    console.error(`[ERROR] Config file not found at ${configPath}. Run "node tools/init-pack.mjs --apply" first.`);
+    console.error(`[ERROR] Config file not found at ${configPath}. Run "node tools/pack/init-pack.mjs --apply" first.`);
     process.exit(1);
 }
 
@@ -176,5 +176,5 @@ if (updateHeaders) {
 if (audit.guards.length > 0) {
     console.log('\n[NOTE] Applied with --force despite breaking-change guards. Fix the flagged GLSL files before testing in Iris.');
 } else {
-    console.log('\nGLSL specification updated! Run "node tools/validate-pack.mjs" to verify.');
+    console.log('\nGLSL specification updated! Run "node tools/pack/validate-pack.mjs" to verify.');
 }

@@ -7,15 +7,15 @@
  *
  * Usage:
  *   # 1. Check / sync wrapper parity across all world-X/ folders (world0 -> all others)
- *   node tools/sync-worlds.mjs --check
- *   node tools/sync-worlds.mjs --apply
+ *   node tools/dimensions/sync-worlds.mjs --check
+ *   node tools/dimensions/sync-worlds.mjs --apply
  *
  *   # 2. Mirror & promote a new program created in ANY dimension folder -> all other worlds + main/
- *   node tools/sync-worlds.mjs --promote <programName> [--from world0] [--apply]
- *   node tools/sync-worlds.mjs --mirror [<programName>] [--from world0] [--apply]
+ *   node tools/dimensions/sync-worlds.mjs --promote <programName> [--from world0] [--apply]
+ *   node tools/dimensions/sync-worlds.mjs --mirror [<programName>] [--from world0] [--apply]
  *
  *   # 3. Create full end-to-end support for a new dimension (folder + world.glsl + dimension.properties + shaders.properties + en_US.lang)
- *   node tools/sync-worlds.mjs --add-dimension world5 --id 5 --prefix WORLD5 --name "Aether" --dim-ids "aether:the_aether" [--from world0] [--apply]
+ *   node tools/dimensions/sync-worlds.mjs --add-dimension world5 --id 5 --prefix WORLD5 --name "Aether" --dim-ids "aether:the_aether" [--from world0] [--apply]
  */
 
 import fs from 'node:fs';
@@ -27,29 +27,29 @@ import {
     getMainIncludePath,
     renderWrapperSource,
     renderMainSource,
-} from './lib/pack-config.mjs';
+} from '../lib/pack-config.mjs';
 
 const { flags } = parseArgs(process.argv.slice(2));
 
 if (flags.help || flags.h) {
     console.log(`Usage:
   1. Check or sync all wrappers from reference world (default world0) to every other world*/:
-     node tools/sync-worlds.mjs [--check | --apply]
+     node tools/dimensions/sync-worlds.mjs [--check | --apply]
 
   2. Mirror/promote a new program created in a dimension folder -> all other worlds + main/:
-     node tools/sync-worlds.mjs --promote <programName> [--from world0] [--rendertargets 0] [--apply]
-     node tools/sync-worlds.mjs --mirror [<programName>] [--from world0] [--apply]
+     node tools/dimensions/sync-worlds.mjs --promote <programName> [--from world0] [--rendertargets 0] [--apply]
+     node tools/dimensions/sync-worlds.mjs --mirror [<programName>] [--from world0] [--apply]
 
   3. Create full new dimension support (folder, world.glsl, dimension.properties, shaders.properties, en_US.lang):
-     node tools/sync-worlds.mjs --add-dimension <worldN> [--id <N>] [--prefix <WORLD_PREFIX>] \\
+     node tools/dimensions/sync-worlds.mjs --add-dimension <worldN> [--id <N>] [--prefix <WORLD_PREFIX>] \\
        --name "<Display Name>" [--in-name "<in the ...>"] [--dim-ids "<mod:dim1 mod:dim2>"] \\
        [--move-dim-ids] [--from world0] [--parent-screen CONFIGURATION] [--apply]
 
   4. Move / renumber an existing dimension (e.g. world2 -> world-5; updates folder, world.glsl, properties, lang):
-     node tools/sync-worlds.mjs --move-dimension <oldWorld> --to <newWorld> [--id <N>] [--prefix <P>] [--force] [--apply]
+     node tools/dimensions/sync-worlds.mjs --move-dimension <oldWorld> --to <newWorld> [--id <N>] [--prefix <P>] [--force] [--apply]
 
   5. Delete a dimension cleanly (folder, dimension.properties, shaders.properties, en_US.lang):
-     node tools/sync-worlds.mjs --delete-dimension <worldN> [--reassign-dim-ids <targetWorld>] [--force] [--apply]`);
+     node tools/dimensions/sync-worlds.mjs --delete-dimension <worldN> [--reassign-dim-ids <targetWorld>] [--force] [--apply]`);
     process.exit(0);
 }
 
@@ -540,7 +540,7 @@ if (flags['add-dimension']) {
     if (!apply) {
         console.log('\n[DRY RUN] No files were modified. Re-run with --apply to create full dimension support.');
     } else {
-        console.log('\nDone! Run "node tools/validate-pack.mjs" to verify the new dimension.');
+        console.log('\nDone! Run "node tools/pack/validate-pack.mjs" to verify the new dimension.');
     }
     process.exit(0);
 }
@@ -553,7 +553,7 @@ if (flags['move-dimension']) {
     const newFolder = flags.to ? String(flags.to) : null;
 
     if (!newFolder || !/^world-?\d+$/.test(oldFolder) || !/^world-?\d+$/.test(newFolder)) {
-        console.error('Error: Usage: node tools/sync-worlds.mjs --move-dimension <oldWorld> --to <newWorld> [--id <N>] [--prefix <P>] [--apply]');
+        console.error('Error: Usage: node tools/dimensions/sync-worlds.mjs --move-dimension <oldWorld> --to <newWorld> [--id <N>] [--prefix <P>] [--apply]');
         process.exit(1);
     }
     if (oldFolder === newFolder) {
@@ -660,7 +660,7 @@ if (flags['move-dimension']) {
     if (!apply) {
         console.log('\n[DRY RUN] No files were modified. Re-run with --apply to move the dimension.');
     } else {
-        console.log('\nDone! Run "node tools/validate-pack.mjs" to verify the moved dimension.');
+        console.log('\nDone! Run "node tools/pack/validate-pack.mjs" to verify the moved dimension.');
     }
     process.exit(0);
 }
@@ -673,7 +673,7 @@ if (flags['delete-dimension']) {
     const reassignTo = flags['reassign-dim-ids'] ? String(flags['reassign-dim-ids']) : null;
 
     if (!/^world-?\d+$/.test(targetFolder)) {
-        console.error('Error: Usage: node tools/sync-worlds.mjs --delete-dimension <worldN> [--reassign-dim-ids <targetWorld>] [--force] [--apply]');
+        console.error('Error: Usage: node tools/dimensions/sync-worlds.mjs --delete-dimension <worldN> [--reassign-dim-ids <targetWorld>] [--force] [--apply]');
         process.exit(1);
     }
     if ((targetFolder === 'world0' || targetFolder === 'world999') && !force) {
@@ -842,7 +842,7 @@ if (flags['delete-dimension']) {
     if (!apply) {
         console.log('\n[DRY RUN] No files were modified. Re-run with --apply to delete the dimension.');
     } else {
-        console.log('\nDone! Run "node tools/validate-pack.mjs" to verify the remaining dimensions.');
+        console.log('\nDone! Run "node tools/pack/validate-pack.mjs" to verify the remaining dimensions.');
     }
     process.exit(0);
 }

@@ -4,18 +4,18 @@
  * Adapted from Shadesmith's ProcessAndZip.kt using zero external dependencies.
  *
  * Usage:
- *   node tools/package-release.mjs --dry-run
- *   node tools/package-release.mjs                  # build/Super Duper Vanilla v1.3.9.h3-<branch>-<hash>.zip
- *   node tools/package-release.mjs --release        # build/Super Duper Vanilla v1.3.9.h3.zip
- *   node tools/package-release.mjs --release --name "My Shaderpack" [--version v1.4.0]
- *   node tools/package-release.mjs --out path.zip
+ *   node tools/pack/package-release.mjs --dry-run
+ *   node tools/pack/package-release.mjs                  # build/Super Duper Vanilla v1.3.9.h3-<branch>-<hash>.zip
+ *   node tools/pack/package-release.mjs --release        # build/Super Duper Vanilla v1.3.9.h3.zip
+ *   node tools/pack/package-release.mjs --release --name "My Shaderpack" [--version v1.4.0]
+ *   node tools/pack/package-release.mjs --out path.zip
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { execSync } from 'node:child_process';
-import { loadPackConfig } from './lib/pack-config.mjs';
+import { loadPackConfig, resolvePackConfigPath } from '../lib/pack-config.mjs';
 
 const ROOT = process.cwd();
 const args = process.argv.slice(2);
@@ -174,7 +174,7 @@ function createZip(entries) {
 const cfg = loadPackConfig(ROOT);
 const SHADERS_DIR = cfg.shadersDir;
 const defaultPackName = (() => {
-    const cfgFile = path.join(ROOT, 'tools', 'pack.config.json');
+    const cfgFile = resolvePackConfigPath(ROOT);
     if (fs.existsSync(cfgFile)) {
         try {
             const parsed = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Shader Dev & Community Toolkit — Global Setting Creator (tools/create-option.mjs)
+ * Shader Dev & Community Toolkit — Global Setting Creator (tools/menus/create-option.mjs)
  *
  * Atomically creates a new global shader setting across:
  *   1. shaders/lib/settings.glsl (or custom --file) — #define or const declaration with [v1 v2 ...]
@@ -15,7 +15,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArgs, loadPackConfig } from './lib/pack-config.mjs';
+import { parseArgs, loadPackConfig } from '../lib/pack-config.mjs';
 import {
     detectEol,
     generateOptionValues,
@@ -24,13 +24,14 @@ import {
     insertIntoPropsScreen,
     appendToSliders,
     insertIntoLangScreen,
-} from './lib/option-utils.mjs';
+} from '../lib/option-utils.mjs';
+import { encodeLangValue } from '../lib/mc-format.mjs';
 
 const { flags, positional } = parseArgs(process.argv.slice(2));
 
 if (flags.help || flags.h || positional.length === 0) {
     console.log(`Usage:
-  node tools/create-option.mjs <OPTION_NAME> --screen <SCREEN> [options] [--apply]
+  node tools/menus/create-option.mjs <OPTION_NAME> --screen <SCREEN> [options] [--apply]
 
 Value Modes (pick one; default is boolean toggle):
   --type toggle                                   #define OPT (or // #define OPT if --default false)
@@ -174,7 +175,7 @@ if (dupGlslRx.test(glslRaw) && !force) {
 }
 
 let declLine;
-const descInline = (comment || label).replace(/§[0-9a-fr]/gi, '');
+const descInline = (comment || label).replace(/§[0-9a-frlomn k]/gi, '').replace(/\r?\n/g, ' ').replace(/\\n/g, ' ').replace(/\s+/g, ' ').trim();
 if (constType) {
     const valPart = constType === 'bool' ? defaultVal : defaultVal;
     declLine = `const ${constType} ${optName} = ${valPart}; // ${descInline}${values ? ` [${values.join(' ')}]` : ''}`;
@@ -234,7 +235,7 @@ if (new RegExp(`^\\s*option\\.${optName}\\s*=`, 'm').test(langRaw) && !force) {
     process.exit(1);
 }
 const langEntries = [`option.${optName} = ${label}`];
-if (comment) langEntries.push(`option.${optName}.comment = ${comment}`);
+if (comment) langEntries.push(`option.${optName}.comment = ${encodeLangValue(comment, '    ', langEol)}`);
 if (prefix !== null) langEntries.push(`prefix.${optName} = ${prefix}`);
 if (suffix !== null) langEntries.push(`suffix.${optName} = ${suffix}`);
 for (const [v, lbl] of valueLabels) {
@@ -263,4 +264,4 @@ if (!apply) {
 fs.writeFileSync(glslPath, nextGlsl, 'utf8');
 fs.writeFileSync(propsPath, nextProps, 'utf8');
 fs.writeFileSync(langPath, nextLang, 'utf8');
-console.log(`\nCreated global setting ${optName}! Run "node tools/validate-pack.mjs" to verify.`);
+console.log(`\nCreated global setting ${optName}! Run "node tools/pack/validate-pack.mjs" to verify.`);

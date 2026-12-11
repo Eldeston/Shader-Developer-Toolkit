@@ -13,7 +13,7 @@
 
 ## Macro-Powered `wrapper-main` Layout
 
-The toolkit is designed around a compile-time, macro-driven multi-dimension shaderpack layout (`layout: "wrapper-main"`), while also supporting standard Iris `flat` packs (`layout: "flat"`). Scaffolding a brand-new `wrapper-main` pack via `node tools/init-pack.mjs --scaffold --layout wrapper-main --name "My Shader" --apply` generates:
+The toolkit is designed around a compile-time, macro-driven multi-dimension shaderpack layout (`layout: "wrapper-main"`), while also supporting standard Iris `flat` packs (`layout: "flat"`). Scaffolding a brand-new `wrapper-main` pack via `node tools/pack/init-pack.mjs --scaffold --layout wrapper-main --name "My Shader" --apply` generates:
 
 ```text
 shaders/
@@ -50,6 +50,7 @@ shaders/
 | Field | Purpose |
 |---|---|
 | `name` | Display name used in the dashboard title and default release `.zip` filename |
+| `toolkitVersion` | Semver (`"1.0.0"`) of the toolkit/pipeline spec the shaderpack was built against; checked automatically for architecture/Iris drift when the toolkit upgrades |
 | `shadersDir` | Shader directory relative to pack root (default `"shaders"`) |
 | `layout` | `"wrapper-main"` or `"flat"` |
 | `mainDir` | Shared implementation directory under `shaders/` (default `"main"`) |

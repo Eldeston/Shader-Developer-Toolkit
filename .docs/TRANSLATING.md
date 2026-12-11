@@ -9,7 +9,7 @@
 - [Step 1 — Launch the Translator Workspace](#step-1--launch-the-translator-workspace)
 - [Step 2 — Navigate & Focus on Missing Keys](#step-2--navigate--focus-on-missing-keys)
 - [Step 3 — Translate Dimension Settings Once (Overworld-Authoritative)](#step-3--translate-dimension-settings-once-overworld-authoritative)
-- [Step 4 — Preserve Minecraft `§` Color Codes](#step-4--preserve-minecraft--color-codes)
+- [Step 4 — Preserve Minecraft `§` Color Codes & Multi-Line Tooltips](#step-4--preserve-minecraft--color-codes--multi-line-tooltips)
 - [Step 5 — Verify in the Interactive Iris Menu Preview](#step-5--verify-in-the-interactive-iris-menu-preview)
 - [Step 6 — Save & Understand Format Subversions (`.i` / `.b`)](#step-6--save--understand-format-subversions-i--b)
 - [Optional: Translator CLI & Offline Workflow](#optional-translator-cli--offline-workflow)
@@ -42,12 +42,13 @@ Multi-dimension packs repeat the same per-dimension options (fog, sky, lighting,
 4. Click **`Patch All Dims`** — the toolkit copies your Overworld translations across every other dimension automatically, adapting dimension names where appropriate while preserving each dimension's own top-level name and description.
    - *Tip*: Unchecking `Hide cloned dim keys` reveals non-Overworld dimension keys as locked (`🔒`) read-only rows with sync status badges so dimensions never drift out of sync.
 
-## Step 4 — Preserve Minecraft `§` Color Codes
+## Step 4 — Preserve Minecraft `§` Color Codes & Multi-Line Tooltips
 
-Tooltips in `en_US.lang` use Minecraft color codes (such as `§a` green, `§e` yellow, `§c` red for performance notes, `§b` aqua for important requirements, and `§d` magenta for experimental/debug notices) closed by **`§r`**:
+Tooltips in `en_US.lang` use Minecraft color codes (`§0`–`§f`, such as `§a` green, `§e` yellow, `§c` red for performance notes, `§b` aqua for important requirements, and `§d` magenta for experimental/debug notices) and formatting codes (`§l` bold, `§o` italic, `§n` underline, `§m` strikethrough, `§k` obfuscated) closed by **`§r`**:
 
 - Keep the **exact same `§` color codes and matching `§r` resets** in your translated tooltip — only translate the words inside them.
-- The editor renders a live colored preview beside your input and flags unbalanced or mismatched `§` tags in red before saving.
+- Every `.comment` box uses the built-in **Live Minecraft Color Text Editor**: colors and formats render live right on the text as you type aligned directly with the English source column, a compact `§` chip toolbar (with `+ More §...` picker and `§` balance pill) appears cleanly at the bottom only while your cursor is inside the box, and unbalanced `§` tags are flagged before saving.
+- Press **`Enter`** naturally to split long tooltips onto multiple lines — on save, the toolkit writes them canonically using `\n\` line continuations so `.lang` files stay readable line-by-line while Iris displays real line breaks in-game.
 
 ## Step 5 — Verify in the Interactive Iris Menu Preview
 
@@ -75,11 +76,11 @@ Untouched `# TODO: translate` English stubs remain accurately counted as missing
 If you prefer editing in a text editor or batch-syncing from a terminal:
 
 ```powershell
-node tools/sync-lang.mjs --status                                            # overview of all locales
-node tools/sync-lang.mjs --init es_ES --apply                                # scaffold a new language
-node tools/sync-lang.mjs --sync zh_CN --apply                                # add new keys & clean obsolete keys
-node tools/sync-lang.mjs --sync-dims zh_CN --apply                           # patch all dims from Overworld (DIM0)
-node tools/sync-lang.mjs --sync zh_CN --export-missing missing.lang --apply  # export only missing keys for offline work
-node tools/sync-lang.mjs --merge missing.lang --into zh_CN --apply           # merge translated keys back in
-node tools/sync-lang.mjs --check zh_CN --list-missing --list-obsolete        # final QA check (0 missing, 0 color errors)
+node tools/localization/sync-lang.mjs --status                                            # overview of all locales
+node tools/localization/sync-lang.mjs --init es_ES --apply                                # scaffold a new language
+node tools/localization/sync-lang.mjs --sync zh_CN --apply                                # add new keys & clean obsolete keys
+node tools/localization/sync-lang.mjs --sync-dims zh_CN --apply                           # patch all dims from Overworld (DIM0)
+node tools/localization/sync-lang.mjs --sync zh_CN --export-missing missing.lang --apply  # export only missing keys for offline work
+node tools/localization/sync-lang.mjs --merge missing.lang --into zh_CN --apply           # merge translated keys back in
+node tools/localization/sync-lang.mjs --check zh_CN --list-missing --list-obsolete        # final QA check (0 missing, 0 color errors)
 ```

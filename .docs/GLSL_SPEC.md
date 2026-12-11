@@ -41,10 +41,10 @@ In OpenGL and Iris, each linked shader program compiles independently, so an ind
 ## Migration Audit Checks (`set-glsl.mjs`)
 
 ```powershell
-node tools/set-glsl.mjs --status                                         # show current spec & allowed stages
-node tools/set-glsl.mjs --to "430 compatibility" --update-headers        # dry-run migration audit
-node tools/set-glsl.mjs --to "430 compatibility" --update-headers --apply
-node tools/set-glsl.mjs --to "330 core" --update-headers --force --apply # apply despite breaking guards (manual migration)
+node tools/pipeline/set-glsl.mjs --status                                         # show current spec & allowed stages
+node tools/pipeline/set-glsl.mjs --to "430 compatibility" --update-headers        # dry-run migration audit
+node tools/pipeline/set-glsl.mjs --to "430 compatibility" --update-headers --apply
+node tools/pipeline/set-glsl.mjs --to "330 core" --update-headers --force --apply # apply despite breaking guards (manual migration)
 ```
 
 ### Hard Guards (Block `--apply` unless `--force`)

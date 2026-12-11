@@ -36,9 +36,9 @@ All workspaces share a unified `--page-max: 1460px` adaptive light/dark layout w
    - Spacious visual designer with a pixel-locked **`Layout Editor` | `Preview Only`** mode toggle (zero vertical jump when swapping modes; both modes share identical `54px` cell heights and preview unsaved layout drafts live):
      - **Layout Editor**: Always-draggable `.mb-card` cards with grab handles (`⋮⋮`), kind tags (`SCREEN`, `SLIDER`, `TOGGLE`, `OPTION`, `PROFILE`, `EMPTY`), **Swap slots** / **Insert & shift** drag modes, `1`–`3` column selector (`screen.<ID>.columns`), translated/raw-ID toggle, dedicated **`Open →`** / double-click navigation on screens, and comfortable `×` remove buttons.
      - **Preview Only**: Pure interactive Iris Menu Preview (working sliders, clickable toggles, profile cycling, clickable `[Screen]` navigation, and `Reset Preview Values`).
-   - Tabbed right inspector (**Screens** | **Global Setting** | **Dim Option**) that automatically syncs `Parent Screen` and `Global Setting → Target Screen` to the currently viewed screen and refreshes the grid immediately after Apply.
+   - Tabbed right inspector (**Screens** | **Edit Item** | **Global Setting** | **Dim Option**) with clear read-only micro-labels and a reusable **Live Minecraft `§` Color Text Editor** (all 16 Minecraft colors `§0`–`§f` + 5 formats `§l`/`§o`/`§n`/`§m`/`§k` rendered live directly on the text as you type, a focus-revealed bottom `§` chip toolbar with live `§` balance pill, and natural `Enter` multi-line editing saved canonically as `\n\` continuation lines in `.lang` files). Automatically syncs `Parent Screen` and `Global Setting → Target Screen` to the active screen; with **Edit Item** open, clicking **`✎ Edit`** on any option or `[SCREEN]` card lets you edit its values/default/slider, `en_US.lang` label & `.comment`, or atomically rename its ID across GLSL, `shaders.properties`, and all `shaders/lang/*.lang` files (`menus/edit-option.mjs` / `menus/manage-screens.mjs --edit-meta`).
 3. **Translator**
-   - Side-by-side localization workspace with **Screen Groups** sidebar, exact **Key Family Focus**, Overworld-authoritative dimension patching (`Hide cloned dim keys` + `Patch All Dims`), live Minecraft `§` color previews, and interactive **Iris Menu Preview** (Amber = EN fallback, Red = `§` color error, `✎` jump-to-family). See [TRANSLATING.md](TRANSLATING.md).
+   - Side-by-side localization workspace with **Screen Groups** sidebar, exact **Key Family Focus**, Overworld-authoritative dimension patching (`Hide cloned dim keys` + `Patch All Dims`), clearly separated **English Source (Read-Only)** vs **Translation (Editable)** columns using the same **Live Minecraft `§` Color Text Editor** for all `.comment` tooltips, and interactive **Iris Menu Preview** (Amber = EN fallback, Red = `§` color error, `✎` jump-to-family). See [TRANSLATING.md](TRANSLATING.md).
 4. **Other Tools**
    - Dry-run/apply forms across **Programs** (with live GLSL spec badge & stage locking), **GLSL Spec** (non-destructive migration auditor & header updater), **Dimensions**, **Block & Entity IDs**, and **Release & Audits**, paired with a persistent **Live Terminal Log** (`All` / `Tools` / `Scans` filters, SSE streaming).
 
@@ -51,6 +51,7 @@ All workspaces share a unified `--page-max: 1460px` adaptive light/dark layout w
 | `/api/status` | `GET` | Latest validation report, scan config, and history |
 | `/api/pack-setup` | `GET` | Read-only `inspectPackArchitecture()` status and warnings |
 | `/api/glsl-info` | `GET` | Active GLSL spec, allowed/blocked stages, and `stageOverrides` |
+| `/api/option-detail?name=...` | `GET` | Declaration, default, values, slider state, profile refs, and `en_US.lang` metadata for any option |
 | `/api/scan` | `POST` | Trigger an immediate re-scan |
 | `/api/scan-config` | `POST` | Update `paused`, `autoFixOnSave`, or `disabledChecks[]` |
 | `/api/autofix` | `POST` | Run safe auto-fixes (EOF trailing newlines) |

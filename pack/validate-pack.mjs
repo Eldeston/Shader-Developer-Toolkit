@@ -4,16 +4,16 @@
  * Reusable as both a CLI tool and an imported module (used by tools/dev-server.mjs).
  *
  * Usage:
- *   node tools/validate-pack.mjs
- *   node tools/validate-pack.mjs --no-docs
- *   node tools/validate-pack.mjs --docs-only
- *   node tools/validate-pack.mjs --json
+ *   node tools/pack/validate-pack.mjs
+ *   node tools/pack/validate-pack.mjs --no-docs
+ *   node tools/pack/validate-pack.mjs --docs-only
+ *   node tools/pack/validate-pack.mjs --json
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { isWorldWrapperFile, loadPackConfig, inspectPackArchitecture } from './lib/pack-config.mjs';
+import { isWorldWrapperFile, loadPackConfig, inspectPackArchitecture } from '../lib/pack-config.mjs';
 
 function walkFiles(dir, filterFn = () => true) {
     const out = [];
@@ -146,7 +146,7 @@ export function runValidation(options = {}) {
             for (const w of arch.warnings) err(w.message, null, null);
             endSection('Incompatible shaderpack format detected (not an Iris/OptiFine shaders/ layout).');
         } else {
-            warn('No shaders/ directory found yet. Run "node tools/init-pack.mjs --scaffold --apply" (or use the Dashboard Setup Banner) to scaffold a new shaderpack.', null, null);
+            warn('No shaders/ directory found yet. Run "node tools/pack/init-pack.mjs --scaffold --apply" (or use the Dashboard Setup Banner) to scaffold a new shaderpack.', null, null);
             endSection('Uninitialized workspace (no shaders/ folder yet).');
         }
     } else if (!docsOnly) {
@@ -440,9 +440,15 @@ export function runValidation(options = {}) {
         endSection(`Checked ${blockIds.size} block IDs and ${entityIds.size} entity IDs (unique, no cross-file overlap, no tags in complex IDs).`);
         } else { addSkippedSection('ids', '4. Block & Entity ID Safety'); }
 
-        // 5. shaders.properties & buffer contract checks
+        // 5. shaders.properties, buffer contracts & toolkitVersion coherence checks
         if (isEnabled('contracts')) {
         beginSection('contracts', '5. Pipeline & Buffer Contracts');
+        for (const w of arch.warnings || []) {
+            if (w.id && (w.id.startsWith('toolkit-') || w.id.endsWith('toolkit-version'))) {
+                if (w.severity === 'fail') err(w.message, arch.configRel, null);
+                else warn(w.message, arch.configRel, null);
+            }
+        }
         const finalPath = path.join(SHADERS, 'main/final.glsl');
         const finalText = existsCached(finalPath) ? readCached(finalPath) : '';
 
@@ -559,16 +565,22 @@ export function runValidation(options = {}) {
                 const line = langLines[i];
                 const km = line.match(/^\s*([A-Za-z0-9_.-]+)\s*=(.*)$/);
                 if (!km) continue;
-                const [, key, val] = km;
+                const key = km[1];
+                let val = km[2];
+                const startLine = i + 1;
+                while (/(?<!\\)\\[ \t]*$/.test(val) && i + 1 < langLines.length) {
+                    i++;
+                    val = val.replace(/\\[ \t]*$/, '') + langLines[i].replace(/^[ \t]+/, '');
+                }
                 langKeys.add(key);
                 if (key.endsWith('.comment')) {
-                    const opens = (val.match(/§[0-9a-f]/g) || []).length;
-                    const closes = (val.match(/§r/g) || []).length;
-                    if (opens !== closes) err(`en_US.lang:${i + 1} unbalanced § color tags in ${key}`, 'shaders/lang/en_US.lang', i + 1);
-                    if (/§[aec]/.test(val) && key !== 'screen.DEBUG.comment') {
+                    const opens = (val.match(/§[0-9a-f]/gi) || []).length;
+                    const closes = (val.match(/§r/gi) || []).length;
+                    if (opens !== closes) err(`en_US.lang:${startLine} unbalanced § color tags in ${key}`, 'shaders/lang/en_US.lang', startLine);
+                    if (/§[aec]/i.test(val) && key !== 'screen.DEBUG.comment') {
                         const opt = key.replace(/^(option|screen)\./, '').replace(/\.comment$/, '');
                         if (!profileOpts.has(opt)) {
-                            err(`en_US.lang:${i + 1} performance color tag on non-profile option ${opt}`, 'shaders/lang/en_US.lang', i + 1);
+                            err(`en_US.lang:${startLine} performance color tag on non-profile option ${opt}`, 'shaders/lang/en_US.lang', startLine);
                         }
                     }
                 }

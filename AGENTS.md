@@ -6,6 +6,10 @@
 - **Dry-run by default**: Every mutating CLI script (`init-pack.mjs`, `set-glsl.mjs`, `shift-programs.mjs`, `create-program.mjs`, `create-option.mjs`, `manage-screens.mjs`, `sync-worlds.mjs`, `sync-dim-options.mjs`, `shift-ids.mjs`, `sync-lang.mjs`) previews changes without touching disk unless `--apply` is explicitly passed.
 - **Pack-agnostic**: Never hardcode any specific shaderpack's dimension names, option names, or presets inside JS code; read configuration dynamically from `pack.config.json` (at shaderpack root or `tools/pack.config.json`).
 - **License**: Released under the MIT License (`LICENSE`).
+- **Versioning (`TOOLKIT_VERSION` in `lib/pack-config.mjs`, currently `1.0.0`)**:
+  - Bump **patch** (`1.0.x`, e.g. `1.0.1`) whenever Super Duper Vanilla's pipeline/architecture changes or toolkit features/fixes land.
+  - Bump **minor** (`1.x.0`, e.g. `1.1.0`) whenever **Iris's** architecture, pipeline stages, or `shaders.properties` / menu spec changes.
+  - Keep `TOOLKIT_VERSION` in `lib/pack-config.mjs` and the version header in `README.md` in sync.
 
 ## Documentation Map
 - `README.md` — Concise entry hub, Quick Start, License & Attribution (Luna5ama's `shadesmith` and `Alpha-Piscium`).
@@ -17,11 +21,13 @@
 - `.docs/SETUP.md` — `git submodule` / `git subtree` / external clone setup, VS Code initialization, bundled AI agent skills (`--sync-agent-skills`), and safety guards.
 
 ## Architecture & Key Files
-- `dev-server.mjs` — Live file watcher + offline HTTP/SSE browser dashboard (`http://127.0.0.1:4747`) with 4 workspaces: **Dashboard**, **Menu & Settings** (drag-and-drop **Layout Editor** + **Preview Only** switch + tabbed Screens / Global Setting / Dim Option inspector), **Translator** (Overworld-authoritative missing/format helper + interactive Iris Menu Preview), and **Other Tools** (Programs, GLSL Spec, Dimensions, Block & Entity IDs, Release & Audits + persistent Live Terminal Log).
-- `lib/pack-config.mjs` — Shared config loader (`resolvePackConfigPath` checks `--config`, `<pack-root>/pack.config.json`, then `<pack-root>/tools/pack.config.json`), `TOOL_DIR`, program preset resolver, and GLSL templates (supporting both `compatibility` and `core` profiles).
-- `lib/glsl-spec.mjs` — OpenGL/GLSL specification capabilities (`.gsh` `>= 150`, `.tcs`/`.tes` `>= 400`, `.csh`/`.comp` `>= 430`) and non-destructive migration auditor (`compatibility -> core` removals, downgrade conflicts, newly reserved keywords, macOS OpenGL 4.1 cap).
-- `lib/option-utils.mjs` — Shared discrete value generator (toggle, explicit list, linear range, safe math formula), Iris screen inserter (`cols × 8` cap), `sliders` appender, and `en_US.lang` inserter.
-- `validate-pack.mjs` — 7-suite pack validator (`#include`, `#if/#endif`, linked stage `#version` counterpart parity, dimension wrappers, per-dimension options, disjoint block/entity IDs, buffer contracts, `cols × 8` screens + BFS reachability, `en_US.lang` parity/stale keys/color rules, and docs/SVG).
+- `dev-server.mjs` — Live file watcher + offline HTTP/SSE browser dashboard (`http://127.0.0.1:4747`) with 4 workspaces: **Dashboard**, **Menu & Settings** (drag-and-drop **Layout Editor** + **Preview Only** switch + tabbed Screens / Edit Item / Global Setting / Dim Option inspector), **Translator** (Overworld-authoritative missing/format helper + live Minecraft `§` text editor + interactive Iris Menu Preview), and **Other Tools** (Programs, GLSL Spec, Dimensions, Block & Entity IDs, Release & Audits + persistent Live Terminal Log).
+- `pack/` — Pack lifecycle scripts: `init-pack.mjs`, `validate-pack.mjs` (7-suite pack validator), `package-release.mjs`.
+- `pipeline/` — Shader pipeline & iPBR scripts: `create-program.mjs`, `shift-programs.mjs`, `set-glsl.mjs`, `shift-ids.mjs`.
+- `menus/` — Iris menu & option scripts: `create-option.mjs`, `edit-option.mjs`, `manage-screens.mjs`.
+- `dimensions/` — Multi-dimension scripts: `sync-worlds.mjs`, `sync-dim-options.mjs`.
+- `localization/` — Community translator & `.lang` CLI: `sync-lang.mjs`.
+- `lib/` — Shared zero-dependency libraries: `pack-config.mjs` (config loader, `TOOL_DIR`, `TOOLKIT_VERSION`, presets, GLSL templates), `glsl-spec.mjs` (OpenGL/GLSL capabilities & migration auditor), `option-utils.mjs` (value generators, screen/slider/lang inserters), `mc-format.mjs` (all 16 Minecraft colors, 5 formats, and canonical `\n\` multi-line `.lang` encoding/parsing).
 
 ## Safety & Verification Rules
 - **Never auto-rewrite developer shader logic** during GLSL migrations — report breaking-change guards (`file:line`) and let the developer migrate code manually.

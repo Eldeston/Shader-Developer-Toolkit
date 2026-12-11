@@ -1,6 +1,8 @@
-# Shader Developer Toolkit
+# Shader Developer Toolkit (`v1.0.0`)
 
 Zero-dependency, **pack-agnostic Node.js** toolkit and browser studio for building, validating, translating, and packaging Minecraft Iris shaderpacks. Originally crafted around [Super Duper Vanilla](https://github.com/Eldeston/Super-Duper-Vanilla)'s macro-powered `wrapper-main` architecture and designed to stand on its own for brand-new or existing shaderpacks — no external packages, no build chain, and no AI agent required.
+
+- **Versioning**: Current version **`1.0.0`** (`TOOLKIT_VERSION` in `lib/pack-config.mjs`). Bump **patch** (`1.0.1`) for Super Duper Vanilla architecture/pipeline changes or toolkit fixes; bump **minor** (`1.1.0`) for **Iris** architecture or pipeline changes.
 
 ## Documentation Map
 
@@ -22,7 +24,7 @@ Requires [Node.js](https://nodejs.org/) **v18+** (zero `npm install`).
 git submodule add https://github.com/Eldeston/Shader-Developer-Toolkit.git tools
 
 # 2. Auto-detect an existing shaderpack (or add --scaffold --layout wrapper-main --name "My Shader" for a fresh pack)
-node tools/init-pack.mjs --apply
+node tools/pack/init-pack.mjs --apply
 
 # 3. Launch the live watcher & offline browser dashboard at http://127.0.0.1:4747
 node tools/dev-server.mjs
@@ -34,8 +36,15 @@ node tools/dev-server.mjs
 
 ## At a Glance
 
-- **4 Browser Workspaces**: **Dashboard** (Pack Health, Pipeline & Menus, Translation Summary, Setup/Compatibility Banner), **Menu & Settings** (drag-and-drop **Layout Editor** + **Preview Only** switch + tabbed Screens / Global Setting / Dim Option inspector), **Translator** (Overworld-authoritative editor + live Minecraft `§` preview + interactive Iris Menu Preview), and **Other Tools** (Programs, GLSL Spec, Dimensions, Block & Entity IDs, Release & Audits + Live Terminal Log).
-- **13 Zero-Dependency Scripts**: `dev-server.mjs`, `init-pack.mjs`, `validate-pack.mjs`, `set-glsl.mjs`, `create-program.mjs`, `shift-programs.mjs`, `manage-screens.mjs`, `create-option.mjs`, `sync-dim-options.mjs`, `sync-worlds.mjs`, `shift-ids.mjs`, `sync-lang.mjs`, `package-release.mjs`.
+- **4 Browser Workspaces**: **Dashboard** (Pack Health, Pipeline & Menus, Translation Summary, Setup/Compatibility Banner), **Menu & Settings** (drag-and-drop **Layout Editor** + **Preview Only** switch + tabbed Screens / **Edit Item** / Global Setting / Dim Option inspector), **Translator** (Overworld-authoritative editor + live Minecraft `§` text editor + interactive Iris Menu Preview), and **Other Tools** (Programs, GLSL Spec, Dimensions, Block & Entity IDs, Release & Audits + Live Terminal Log).
+- **Organized by Function**:
+  - `dev-server.mjs` — Primary entry point (live file watcher + 4-workspace browser dashboard)
+  - `pack/` — `init-pack.mjs`, `validate-pack.mjs`, `package-release.mjs`
+  - `pipeline/` — `create-program.mjs`, `shift-programs.mjs`, `set-glsl.mjs`, `shift-ids.mjs`
+  - `menus/` — `create-option.mjs`, `edit-option.mjs`, `manage-screens.mjs`
+  - `dimensions/` — `sync-worlds.mjs`, `sync-dim-options.mjs`
+  - `localization/` — `sync-lang.mjs`
+  - `lib/` — Shared zero-dependency internals (`pack-config.mjs`, `glsl-spec.mjs`, `option-utils.mjs`, `mc-format.mjs`)
 - **7-Suite Offline Validator**: Checks `#include`s, `#if/#endif` balance, linked-stage `#version` counterpart parity, dimension wrappers, per-dimension options, disjoint block/entity IDs, buffer contracts, `1`–`3` column `cols × 8` menu screens + BFS reachability, `en_US.lang` parity/stale keys/`§` colors, and `.docs/` links + SVG.
 
 ## License & Attribution

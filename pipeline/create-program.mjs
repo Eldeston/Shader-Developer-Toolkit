@@ -23,8 +23,8 @@ import {
     renderWrapperSource,
     renderMainSource,
     renderFlatStageSource,
-} from './lib/pack-config.mjs';
-import { parseStrictGlslSpec } from './lib/glsl-spec.mjs';
+} from '../lib/pack-config.mjs';
+import { parseStrictGlslSpec } from '../lib/glsl-spec.mjs';
 
 const { flags, positional } = parseArgs(process.argv.slice(2));
 const cfg = loadPackConfig(process.cwd(), flags);
@@ -47,8 +47,8 @@ if (flags['list-presets']) {
 const programName = positional[0];
 if (!programName || flags.help || flags.h) {
     console.log(`Usage:
-  node tools/create-program.mjs <programName> [options]
-  node tools/create-program.mjs --list-presets
+  node tools/pipeline/create-program.mjs <programName> [options]
+  node tools/pipeline/create-program.mjs --list-presets
 
 Options:
   --apply                 Write files to disk (omit for safe dry-run)

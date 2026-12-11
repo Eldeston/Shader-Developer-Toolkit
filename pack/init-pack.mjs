@@ -1,24 +1,24 @@
 #!/usr/bin/env node
 /**
- * Pack-Agnostic Iris Shaderpack Setup & Config Generator (tools/init-pack.mjs)
+ * Pack-Agnostic Iris Shaderpack Setup & Config Generator (tools/pack/init-pack.mjs)
  *
  * Drop tools/ into any fresh or existing Iris shaderpack and run:
- *   node tools/init-pack.mjs              # Auto-detect pack layout & preview tools/pack.config.json
- *   node tools/init-pack.mjs --apply      # Write tools/pack.config.json
- *   node tools/init-pack.mjs --scaffold --name "My Shader" --layout flat --glsl "330 compatibility" --apply
+ *   node tools/pack/init-pack.mjs              # Auto-detect pack layout & preview tools/pack.config.json
+ *   node tools/pack/init-pack.mjs --apply      # Write tools/pack.config.json
+ *   node tools/pack/init-pack.mjs --scaffold --name "My Shader" --layout flat --glsl "330 compatibility" --apply
  *
  * Safe dry-run by default! Refuses to overwrite existing files unless --overwrite is passed.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArgs, TOOL_DIR, inspectPackArchitecture } from './lib/pack-config.mjs';
+import { parseArgs, TOOL_DIR, TOOLKIT_VERSION, inspectPackArchitecture } from '../lib/pack-config.mjs';
 
 const { flags } = parseArgs(process.argv.slice(2));
 
 if (flags.help || flags.h) {
     console.log(`Usage:
-  node tools/init-pack.mjs [options]
+  node tools/pack/init-pack.mjs [options]
 
 Options:
   --apply                 Write pack.config.json (and starter shaders/ if --scaffold)
@@ -252,6 +252,7 @@ programPresets.push(
 const packName = String(flags.name || path.basename(ROOT));
 const generatedConfig = {
     name: packName,
+    toolkitVersion: TOOLKIT_VERSION,
     shadersDir: shadersDirName,
     layout,
     mainDir: 'main',
@@ -265,7 +266,7 @@ const generatedConfig = {
     programPresets,
 };
 
-console.log(`Mode: ${apply ? 'APPLY' : 'DRY RUN'} | Pack Setup: "${packName}"`);
+console.log(`Mode: ${apply ? 'APPLY' : 'DRY RUN'} | Pack Setup: "${packName}" (Toolkit v${TOOLKIT_VERSION})`);
 console.log(`  shadersDir     : ${shadersDirName} (${hasShadersDir ? 'detected' : scaffold ? 'will scaffold' : 'not found yet'})`);
 console.log(`  layout         : ${layout}`);
 console.log(`  referenceWorld : ${referenceWorld || '(none — single root shaders/)'}`);
@@ -558,7 +559,7 @@ if (apply) {
             console.log('[WRITE] Installed toolkit skills into .agents/skills/');
         }
     }
-    console.log(`\nSetup complete! Wrote ${configRel}. Run "node tools/dev-server.mjs" or "node tools/validate-pack.mjs" to begin.`);
+    console.log(`\nSetup complete! Wrote ${configRel}. Run "node tools/dev-server.mjs" or "node tools/pack/validate-pack.mjs" to begin.`);
 } else {
     console.log(`\n[DRY RUN] No files written. Re-run with --apply to save ${configRel}.`);
 }

@@ -9,6 +9,7 @@
 - [Installing Into Any Shaderpack](#installing-into-any-shaderpack)
 - [Bootstrapping Config & Bundled AI Agent Skills](#bootstrapping-config--bundled-ai-agent-skills)
 - [Forking or Initializing Standalone in VS Code](#forking-or-initializing-standalone-in-vs-code)
+- [Versioning Policy](#versioning-policy)
 - [Safety Guards & Manual-Care Edge Cases](#safety-guards--manual-care-edge-cases)
 
 ## Installing Into Any Shaderpack
@@ -41,10 +42,10 @@ node ..\Shader-Developer-Toolkit\dev-server.mjs
 From the root of any fresh or existing Iris shaderpack:
 ```powershell
 # Existing shaderpack: auto-detect layout & write pack.config.json (+ install bundled agent skills)
-node tools/init-pack.mjs --sync-agent-skills --apply
+node tools/pack/init-pack.mjs --sync-agent-skills --apply
 
 # Brand-new shaderpack: scaffold a complete validator-passing wrapper-main skeleton
-node tools/init-pack.mjs --scaffold --layout wrapper-main --name "My Shader" --sync-agent-skills --apply
+node tools/pack/init-pack.mjs --scaffold --layout wrapper-main --name "My Shader" --sync-agent-skills --apply
 ```
 Or launch `node tools/dev-server.mjs` and use the one-click **Dashboard Setup Banner**.
 
@@ -59,6 +60,16 @@ Or launch `node tools/dev-server.mjs` and use the one-click **Dashboard Setup Ba
 
 1. Copy the toolkit files to a standalone folder (excluding any pack-specific `pack.config.json`, keeping `.gitignore`, `AGENTS.md`, `.agents/`, `LICENSE`, `README.md`, `.docs/`, `lib/`, and `*.mjs`).
 2. Open that folder in VS Code → **Source Control → Initialize Repository** → commit all files → **Publish Branch** to GitHub.
+
+## Versioning Policy
+
+The toolkit version lives in `TOOLKIT_VERSION` inside `lib/pack-config.mjs` (starting at **`1.0.0`**) and is stamped as `"toolkitVersion"` in each shaderpack's `pack.config.json`:
+
+- **Patch (`1.0.1`, `1.0.2`, ...)**: Updates driven by **Super Duper Vanilla** pipeline or architecture changes, plus toolkit bug fixes and polish.
+- **Minor (`1.1.0`, `1.2.0`, ...)**: Updates driven by **Iris** architecture, pipeline stage, or `shaders.properties` / menu specification changes.
+- **Major (`2.0.0`, ...)**: Breaking changes to the toolkit's CLI or `pack.config.json` contract.
+
+Whenever `pack.config.json`'s `"toolkitVersion"` differs from the running toolkit (`TOOLKIT_VERSION`), `validate-pack.mjs`, `init-pack.mjs`, and the Dashboard banner automatically warn whether the drift is a shaderpack architecture patch (`1.0.x`), an Iris pipeline change (`1.x.0`), a breaking major mismatch (`x.0.0`), or an outdated local toolkit copy.
 
 ## Safety Guards & Manual-Care Edge Cases
 
