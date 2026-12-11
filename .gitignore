@@ -1,0 +1,8 @@
+# Per-shaderpack configuration (each shaderpack generates/commits its own)
+pack.config.json
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+node_modules/
+build/
