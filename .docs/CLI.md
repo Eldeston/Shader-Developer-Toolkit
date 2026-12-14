@@ -20,10 +20,10 @@
 
 | Task | Command |
 |---|---|
-| Live verification server & dashboard | `node tools/dev-server.mjs [--port 4747] [--no-http] [--no-docs] [--once]` |
+| Live verification server & dashboard | `node tools/dev-server.mjs [--port 4747] [--no-http] [--no-docs] [--no-glsl-compile] [--glsl-backend auto\|glslang\|driver] [--glsl-matrix] [--glsl-all-worlds] [--glsl-jobs N] [--no-glsl-cache] [--log-max N] [--no-log] [--once]` |
 | Initialize config, scaffold pack, or install agent skills | `node tools/pack/init-pack.mjs [--scaffold --layout wrapper-main --name "My Shader"] [--sync-agent-skills]` *(add `--apply`)* |
-| Full 7-suite pack & docs validator | `node tools/pack/validate-pack.mjs [--no-docs] [--docs-only] [--json]` |
-| Audit or upgrade pack GLSL specification | `node tools/pipeline/set-glsl.mjs --status` / `--to "430 compatibility" [--update-headers]` *(add `--apply`)* |
+| Full 8-suite pack & docs validator | `node tools/pack/validate-pack.mjs [--no-docs] [--docs-only] [--json] [--no-glsl-compile] [--glsl-backend auto\|glslang\|driver] [--glsl-matrix] [--glsl-all-worlds] [--glsl-jobs N] [--no-glsl-cache] [--log-max N] [--log-file <path>] [--no-log]` |
+| Audit or upgrade pack / per-program GLSL spec | `node tools/pipeline/set-glsl.mjs --status` / `--to "430 compatibility" [--update-headers]` / `--program <name> (--pin\|--min\|--clear)` *(add `--apply`)* |
 | Scaffold any vanilla, compute, or modded program | `node tools/pipeline/create-program.mjs <name> [--kind gbuffer\|deferred\|shadow\|compute\|custom] [--glsl "<ver>"] [--stages <exts>] [--define P1,P2=N]` *(add `--apply`)* |
 | Shift or insert numbered passes | `node tools/pipeline/shift-programs.mjs --stage composite --at 4 --count 2 --create` *(add `--apply`)* |
 | Create, edit (`1`–`3` cols), edit metadata/rename, move items, or delete Iris screens | `node tools/menus/manage-screens.mjs --create <ID> --parent ROOT --columns 2` / `--edit ...` / `--edit-meta <ID> [--label ...] [--comment ...] [--rename <NEW>]` / `--move-item ...` / `--delete ...` *(add `--apply`)* |
@@ -108,7 +108,14 @@ Pass `--type entity` for `entity.properties`. Guards enforce `<= 32767`, cross-f
 
 ```powershell
 node tools/pack/validate-pack.mjs
+node tools/pack/validate-pack.mjs --glsl-matrix     # also run configured macro-matrix sweeps
+node tools/pack/validate-pack.mjs --no-glsl-compile # omit optional external compiler checks
 node tools/pack/package-release.mjs --dry-run --release
 node tools/pack/package-release.mjs --release --name "My Shaderpack" --version v1.4.0
 ```
+
+Suite 8 supports two native OpenGL GLSL compilation backends via `--glsl-backend auto|glslang|driver` (default `auto`): it uses `glslang` / `glslangValidator` when present in `tools/.bin/` (gitignored), `GLSLANG_VALIDATOR` / `--glsl-compiler <path>`, or `PATH`, and **automatically falls back to the built-in GPU OpenGL driver backend (`glCompileShader` + `glLinkProgram` via native Windows WGL)** when `tools/.bin/` is empty (or select `--glsl-backend driver` explicitly). Both backends expand `#include`s in JS with standard GLSL `#line <line> <sourceId>` markers, compile & link pure native OpenGL GLSL (including Voxy `460 core`, Colorwheel, and Distant Horizons harnesses), share the content-hash cache at `tools/.logs/.glsl-cache.json` (`--no-glsl-cache` to bypass), and use `referenceWorld` property swapping (`--glsl-matrix`, `--glsl-all-worlds`). Diagnostics are tagged distinctly (`glslang:*` vs `gl-driver:*`, and `pack:*` for Suites 1–7) with exact `file:line` locations.
+
+Every validator scan (CLI or dashboard) tags diagnostics with their exact validator (`pack:includes`, `pack:worlds`, `pack:dim-options`, `pack:ids`, `pack:contracts`, `pack:lang`, `pack:docs`, and `glslang:compile` / `glslang:link` / `glslang:voxy` / `glslang:snippet` / `glslang:compute` / `glslang:include`) and writes a rolling plain-text log to `tools/.logs/validator.log` (gitignored). Retention defaults to `1` scan and can be raised to any count via `pack.config.json` (`validatorLogs.maxEntries`) or `--log-max <N>` (`0` or `--no-log` disables logging).
+
 `package-release.mjs` outputs a clean `.zip` under `build/` (excluding `tools/`, `.docs/`, `.gitmodules`, `pack.config.json`, and dev dotfiles), rewrites relative doc links in packaged Markdown to GitHub URLs, blocks packaging if stray temp/backup files (`*.bak`, `*.tmp`, `*.orig`, `*.swp`, `*~`) exist inside `shaders/` (unless `--force`), and supports `--no-version` for unversioned archive names.

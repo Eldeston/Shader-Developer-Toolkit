@@ -31,7 +31,7 @@ All workspaces share a unified `--page-max: 1460px` adaptive light/dark layout w
 1. **Dashboard**
    - Conditional **Setup & Compatibility Banner** (hidden automatically on initialized compatible packs; offers one-click scaffolding on empty folders, config initialization on existing packs, or non-destructive compatibility notices on non-SDV architectures).
    - 3-card KPI summary strip: **Pack Health**, **Pipeline & Menus**, and **Translation Summary** (clickable per-locale progress rows).
-   - Searchable diagnostics feed (`/` shortcut), **Advanced Scan Controls** drawer (pause scanning, toggle individual validation suites, optional safe auto-fix for trailing EOF newlines), and **Live Scan History**.
+   - Searchable diagnostics feed (`/` shortcut) with per-validator tags (`pack:*`, `glslang:*`, `gl-driver:*`), explicit `file:line` location badges, and per-card **`▶ Run`** buttons to run any single validator on demand; **Advanced Scan Controls** drawer (aligned to `--page-max`, with `All`/`None` toggles, per-suite `▶` run buttons, live **GLSL backend selector** `Auto (glslang → GPU driver)` / `glslangValidator` / `GPU OpenGL Driver (glCompileShader)`, non-blocking parallel/WGL compilation with content-hash caching + reverse include graph, live `--glsl-matrix` / `--glsl-all-worlds` toggles, rolling `validator.log` retention `0..500`, optional safe auto-fix), **Live Scan History**, and an inline **Validator Log File** viewer (`tools/.logs/validator.log`). Native GLSL compiler checks (Suite 8) are **enabled by default** in an independent async lane (pass `--no-glsl-compile` or uncheck Suite 8 to skip).
 2. **Menu & Settings**
    - Spacious visual designer with a pixel-locked **`Layout Editor` | `Preview Only`** mode toggle (zero vertical jump when swapping modes; both modes share identical `54px` cell heights and preview unsaved layout drafts live):
      - **Layout Editor**: Always-draggable `.mb-card` cards with grab handles (`⋮⋮`), kind tags (`SCREEN`, `SLIDER`, `TOGGLE`, `OPTION`, `PROFILE`, `EMPTY`), **Swap slots** / **Insert & shift** drag modes, `1`–`3` column selector (`screen.<ID>.columns`), translated/raw-ID toggle, dedicated **`Open →`** / double-click navigation on screens, and comfortable `×` remove buttons.
@@ -40,7 +40,7 @@ All workspaces share a unified `--page-max: 1460px` adaptive light/dark layout w
 3. **Translator**
    - Side-by-side localization workspace with **Screen Groups** sidebar, exact **Key Family Focus**, Overworld-authoritative dimension patching (`Hide cloned dim keys` + `Patch All Dims`), clearly separated **English Source (Read-Only)** vs **Translation (Editable)** columns using the same **Live Minecraft `§` Color Text Editor** for all `.comment` tooltips, and interactive **Iris Menu Preview** (Amber = EN fallback, Red = `§` color error, `✎` jump-to-family). See [TRANSLATING.md](TRANSLATING.md).
 4. **Other Tools**
-   - Dry-run/apply forms across **Programs** (with live GLSL spec badge & stage locking), **GLSL Spec** (non-destructive migration auditor & header updater), **Dimensions**, **Block & Entity IDs**, and **Release & Audits**, paired with a persistent **Live Terminal Log** (`All` / `Tools` / `Scans` filters, SSE streaming).
+   - Dry-run/apply forms across **Programs** (with live GLSL spec badge & stage locking), **GLSL Spec** (pack-wide migration auditor + per-program `--pin` / `--min` / `--clear` override manager), **Dimensions**, **Block & Entity IDs**, and **Release & Audits**, paired with a persistent **Live Terminal Log** (`All` / `Tools` / `Scans` filters, SSE streaming).
 
 ## HTTP & SSE Endpoints
 
@@ -52,11 +52,12 @@ All workspaces share a unified `--page-max: 1460px` adaptive light/dark layout w
 | `/api/pack-setup` | `GET` | Read-only `inspectPackArchitecture()` status and warnings |
 | `/api/glsl-info` | `GET` | Active GLSL spec, allowed/blocked stages, and `stageOverrides` |
 | `/api/option-detail?name=...` | `GET` | Declaration, default, values, slider state, profile refs, and `en_US.lang` metadata for any option |
-| `/api/scan` | `POST` | Trigger an immediate re-scan |
-| `/api/scan-config` | `POST` | Update `paused`, `autoFixOnSave`, or `disabledChecks[]` |
+| `/api/scan` | `POST` | Trigger an immediate re-scan (optionally `{ "onlyCheck": "<suiteId>" }` to run a single validator in place) |
+| `/api/scan-config` | `POST` | Update `paused`, `autoFixOnSave`, `glslBackend`, `glslMatrix`, `glslAllWorlds`, `validatorLogMax`, or `disabledChecks[]` |
 | `/api/autofix` | `POST` | Run safe auto-fixes (EOF trailing newlines) |
 | `/api/run` | `POST` | Execute an allowlisted `*.mjs` script via `execFile` (no shell, mutex-locked) |
 | `/api/logs` / `/api/logs/clear` | `GET`/`POST` | Fetch or clear persistent terminal log entries |
+| `/api/validator-log` | `GET` | Read the rolling plain-text `validator.log` file, path, and retention status |
 | `/api/lang/list` | `GET` | Locale coverage table, format versions, missing/stale `en_US.lang` keys |
 | `/api/lang/entries?locale=...` | `GET` | Grouped key entries, `§` validation, and Overworld sync divergence |
 | `/api/lang/menu-schema` | `GET` | Live Iris screens, columns, profiles, sliders, defaults, and value lists |

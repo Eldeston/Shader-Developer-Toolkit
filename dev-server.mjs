@@ -20,10 +20,12 @@ import http from 'node:http';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import { parseArgs, loadPackConfig, resolvePackConfigPath, inspectPackArchitecture, TOOL_DIR, TOOLKIT_VERSION } from './lib/pack-config.mjs';
+import { detectGlslCompiler } from './lib/glsl-validator.mjs';
 import { getSpecCapabilities } from './lib/glsl-spec.mjs';
-import { MC_COLORS, MC_FORMATS, encodeLangValue, parseLangEntriesMultiline } from './lib/mc-format.mjs';
+import { MC_COLORS, MC_FORMATS, encodeLangValue, parseLangEntriesMultiline, analyzeMcFormatting, compareMcFormatting } from './lib/mc-format.mjs';
 import { inspectOption } from './menus/edit-option.mjs';
-import { runValidation } from './pack/validate-pack.mjs';
+import { runValidationAsync } from './pack/validate-pack.mjs';
+import { resolveLogConfig, writeValidationLog } from './lib/validator-log.mjs';
 
 const { flags } = parseArgs(process.argv.slice(2));
 
@@ -37,6 +39,15 @@ Options:
   --allow-remote     Allow binding to a non-loopback address (unsafe on untrusted networks)
   --no-http          Terminal-only live watch mode (no HTTP server)
   --no-docs          Skip .docs/ and SVG checks for faster shader-only scans
+  --no-glsl-compile  Disable native GLSL compiler checks on scans (enabled by default)
+  --glsl-backend <M> GLSL compiler backend: auto (glslang -> GPU driver), glslang, or driver
+  --glsl-matrix      Include pack.config.json macro-matrix sweeps during GLSL compile checks
+  --glsl-all-worlds  Compile every world wrapper directly instead of world0 property swapping
+  --glsl-jobs <N>    Parallel glslang worker count (default: CPU cores up to 12)
+  --no-glsl-cache    Disable content-hash GLSL compile caching
+  --log-max <N>      Max scan logs retained in validator.log (default: pack.config.json or 1; 0 disables)
+  --log-file <path>  Custom plain-text path for validator scan logs
+  --no-log           Disable writing validator scan logs
   --debounce <ms>    Debounce window for rapid file saves (default: 200)
   --once             Run one verification scan and exit`);
     process.exit(0);
@@ -55,11 +66,47 @@ const NO_HTTP = Boolean(flags['no-http']);
 const DEBOUNCE_MS = Math.max(50, Number(flags.debounce || 200));
 const ONCE = Boolean(flags.once);
 
-const ALL_CHECK_IDS = ['includes', 'worlds', 'dimOptions', 'ids', 'contracts', 'lang', 'docs'];
+const ALL_CHECK_IDS = ['includes', 'worlds', 'dimOptions', 'ids', 'contracts', 'lang', 'docs', 'quirks', 'glslCompile'];
+const CHECK_LABELS = {
+    includes: '1. Includes & GLSL',
+    worlds: '2. World Wrappers',
+    dimOptions: '3. Dim Options',
+    ids: '4. Block/Entity IDs',
+    contracts: '5. Pipeline & Menus',
+    lang: '6. Localization',
+    docs: '7. Docs & SVG',
+    quirks: '9. Driver Quirks',
+    glslCompile: '8. GLSL Compiler',
+};
 let paused = false;
 let autoFixOnSave = false;
 let autoFixLock = false;
+let glslMatrix = Boolean(flags['glsl-matrix']);
+let glslAllWorlds = Boolean(flags['glsl-all-worlds']);
+let glslBackend = ['auto', 'glslang', 'driver'].includes(String(flags['glsl-backend'] || '')) ? String(flags['glsl-backend']) : 'auto';
+const glslCacheEnabled = !flags['no-glsl-cache'];
+const glslConcurrency = flags['glsl-jobs'] !== undefined ? Number(flags['glsl-jobs']) : null;
+const glslCompileCache = new Map(); // content SHA-1 -> { ok, error }
+const glslWatchState = {}; // reverse include dependency graph snapshot across watch scans
+const worldParityState = {}; // verified world0 wrapper parity snapshot (diff + periodic interval)
+const activeScans = new Set(); // currently executing check IDs
+const inFlightByLane = new Map(); // laneKey ('static' | checkId) -> Promise
+const queuedByLane = new Map(); // laneKey -> { triggers: string[], checkIds: string[] }
+let initialLogCfg = { enabled: true, maxEntries: 1, logPath: path.join(TOOL_DIR, '.logs', 'validator.log') };
+try {
+    initialLogCfg = resolveLogConfig(loadPackConfig(ROOT), {
+        rootDir: ROOT,
+        writeLog: flags['no-log'] ? false : undefined,
+        logMaxEntries: flags['log-max'] !== undefined ? Number(flags['log-max']) : undefined,
+        logFile: flags['log-file'] ? String(flags['log-file']) : undefined,
+    });
+} catch {
+    // keep defaults
+}
+let validatorLogMax = initialLogCfg.enabled ? initialLogCfg.maxEntries : 0;
+const validatorLogFile = flags['log-file'] ? String(flags['log-file']) : undefined;
 const disabledChecks = new Set(flags['no-docs'] ? ['docs'] : []);
+if (flags['no-glsl-compile']) disabledChecks.add('glslCompile');
 let scanCounter = 0;
 let latestState = null;
 const history = [];
@@ -152,47 +199,125 @@ function runSafeAutoFix() {
     return { fixed };
 }
 
-// Detect optional external GLSL compiler on PATH (non-fatal if absent)
-function detectGlslCompiler() {
-    for (const bin of ['glslangValidator', 'glslc']) {
-        try {
-            execFileSync(bin, ['--version'], { stdio: 'ignore', timeout: 1500 });
-            return bin;
-        } catch {
-            // not installed
-        }
-    }
-    return null;
-}
-const detectedCompiler = null;
+const detectedCompiler = detectGlslCompiler();
 
 function formatTime(iso) {
     const d = new Date(iso);
     return d.toTimeString().slice(0, 8);
 }
 
-function executeScan(triggerFiles = ['startup']) {
-    const isFullReset = triggerFiles.some((t) => ['manual-rescan', 'startup', 'manual-autofix', 'scan-config-updated'].includes(t));
+function formatActiveScansLabel(ids) {
+    if (!ids || ids.length === 0) return '';
+    if (ids.length <= 2) return `SCANNING: ${ids.map((id) => CHECK_LABELS[id] || id).join(', ')}`;
+    return `SCANNING: ${ids.length} suites (${ids.map((id) => CHECK_LABELS[id] || id).slice(0, 2).join(', ')}…)`;
+}
+
+function broadcastScanning() {
+    const ids = [...activeScans];
+    const payload = `event: scanning\ndata: ${JSON.stringify({
+        scanning: ids.length > 0,
+        activeScans: ids,
+        label: formatActiveScansLabel(ids),
+    })}\n\n`;
+    for (const res of sseClients) {
+        try { res.write(payload); } catch { sseClients.delete(res); }
+    }
+}
+
+function mergeSectionsIntoReport(baseReport, freshReport, updatedIds, preserveDisabledIds = null) {
+    const freshById = new Map((freshReport.sections || []).map((s) => [s.id, s]));
+    const updatedSet = new Set(updatedIds);
+    const orderedIds = [...ALL_CHECK_IDS];
+    const mergedSections = [];
+    const baseById = new Map((baseReport?.sections || []).map((s) => [s.id, s]));
+
+    for (const id of orderedIds) {
+        if (updatedSet.has(id) && freshById.has(id)) {
+            mergedSections.push(freshById.get(id));
+        } else if (preserveDisabledIds && preserveDisabledIds.has(id) && freshById.has(id)) {
+            mergedSections.push(freshById.get(id));
+        } else if (baseById.has(id)) {
+            mergedSections.push(baseById.get(id));
+        } else if (freshById.has(id)) {
+            mergedSections.push(freshById.get(id));
+        }
+    }
+    for (const s of freshReport.sections || []) {
+        if (!orderedIds.includes(s.id)) mergedSections.push(s);
+    }
+
+    const totalErrors = mergedSections.reduce((acc, s) => acc + (s.errors?.length || 0), 0);
+    const totalWarnings = mergedSections.reduce((acc, s) => acc + (s.warnings?.length || 0), 0);
+    return {
+        ...freshReport,
+        ok: totalErrors === 0,
+        errorCount: totalErrors,
+        warningCount: totalWarnings,
+        sections: mergedSections,
+    };
+}
+
+async function runCheckSubset(triggerFiles, checkIds, { isPartial = false, resetCache = false } = {}) {
+    const validIds = checkIds.filter((id) => ALL_CHECK_IDS.includes(id));
+    const effectiveTriggers = isPartial && validIds.length === 1
+        ? [`only:${validIds[0]}`]
+        : triggerFiles;
+    const isFullReset = resetCache || triggerFiles.some((t) => ['manual-rescan', 'startup', 'manual-autofix', 'scan-config-updated'].includes(t));
     let trustWarmCache = false;
+    let changedAbsFiles = null;
     if (isFullReset || warmFileCache.size === 0) {
         warmFileCache.clear();
+        if (!isPartial) {
+            glslWatchState.snapshot = null;
+            worldParityState.verified = false;
+        }
     } else {
         // Invalidate only the watcher-reported files so unchanged files serve straight from RAM
         trustWarmCache = true;
+        changedAbsFiles = [];
         for (const relPath of triggerFiles) {
             const abs = path.resolve(ROOT, relPath);
             if (!fs.existsSync(abs) || fs.statSync(abs).isDirectory()) {
                 warmFileCache.clear();
+                glslWatchState.snapshot = null;
+                worldParityState.verified = false;
                 trustWarmCache = false;
+                changedAbsFiles = null;
                 break;
             }
             warmFileCache.delete(abs);
+            changedAbsFiles.push(abs);
         }
     }
+
+    for (const id of validIds) activeScans.add(id);
+    broadcastScanning();
     scanCounter++;
+    const scanId = scanCounter;
+    const effectiveDisabled = ALL_CHECK_IDS.filter((id) => !validIds.includes(id));
+
     let report;
     try {
-        report = runValidation({ rootDir: ROOT, disabledChecks: [...disabledChecks], silent: true, warmCache: warmFileCache, trustWarmCache });
+        report = await runValidationAsync({
+            rootDir: ROOT,
+            disabledChecks: effectiveDisabled,
+            glslCompiler: detectedCompiler,
+            glslBackend,
+            glslMatrix,
+            glslAllWorlds,
+            glslCompileCache: glslCacheEnabled ? glslCompileCache : null,
+            glslCache: glslCacheEnabled,
+            glslConcurrency,
+            glslWatchState: glslCacheEnabled ? glslWatchState : null,
+            worldParityState,
+            changedFiles: changedAbsFiles,
+            writeLog: false,
+            logSource: 'dev-server',
+            logTriggers: effectiveTriggers,
+            silent: true,
+            warmCache: warmFileCache,
+            trustWarmCache,
+        });
     } catch (e) {
         report = {
             timestamp: new Date().toISOString(),
@@ -202,66 +327,162 @@ function executeScan(triggerFiles = ['startup']) {
             warningCount: 0,
             sections: [{
                 id: 'fatal',
+                validator: 'pack:fatal',
                 title: 'Validator Runtime Error',
                 summary: String(e?.message || e),
                 status: 'fail',
-                errors: [{ message: String(e?.stack || e), file: null, line: null }],
+                errors: [{ message: String(e?.stack || e), file: null, line: null, validator: 'pack:fatal' }],
                 warnings: [],
             }],
         };
+    } finally {
+        for (const id of validIds) activeScans.delete(id);
+    }
+
+    // Merge into existing report so concurrently running or previously scanned suites stay intact
+    const mergedReport = latestState?.report?.sections
+        ? mergeSectionsIntoReport(latestState.report, report, validIds, isPartial ? null : disabledChecks)
+        : report;
+
+    if (validatorLogMax > 0) {
+        let cfg = {};
+        try { cfg = loadPackConfig(ROOT); } catch { /* defaults */ }
+        const logRes = writeValidationLog(mergedReport, {
+            cfg,
+            rootDir: ROOT,
+            writeLog: true,
+            logMaxEntries: validatorLogMax,
+            logFile: validatorLogFile,
+            source: 'dev-server',
+            triggers: effectiveTriggers,
+        });
+        if (logRes.written) {
+            mergedReport.logFile = path.relative(ROOT, logRes.path).replace(/\\/g, '/');
+            mergedReport.logEntriesKept = logRes.keptEntries;
+            mergedReport.logMaxEntries = logRes.maxEntries;
+        }
     }
 
     const entry = {
-        scanId: scanCounter,
-        timestamp: report.timestamp,
+        scanId,
+        timestamp: mergedReport.timestamp,
         durationMs: report.durationMs,
-        ok: report.ok,
-        errorCount: report.errorCount,
-        warningCount: report.warningCount,
-        triggers: triggerFiles.slice(0, 8),
-        extraTriggerCount: Math.max(0, triggerFiles.length - 8),
+        ok: mergedReport.ok,
+        errorCount: mergedReport.errorCount,
+        warningCount: mergedReport.warningCount,
+        triggers: effectiveTriggers.slice(0, 8),
+        extraTriggerCount: Math.max(0, effectiveTriggers.length - 8),
     };
     history.unshift(entry);
     if (history.length > 25) history.pop();
 
     latestState = {
-        scanId: scanCounter,
+        scanId,
+        scanning: activeScans.size > 0,
+        activeScans: [...activeScans],
         rootDir: ROOT,
         skipDocs: disabledChecks.has('docs'),
         paused,
         autoFixOnSave,
         disabledChecks: [...disabledChecks],
         detectedCompiler,
+        glslBackend,
+        glslMatrix,
+        glslAllWorlds,
+        validatorLogMax,
+        validatorLogPath: mergedReport.logFile || path.relative(ROOT, initialLogCfg.logPath).replace(/\\/g, '/'),
         triggers: entry.triggers,
         extraTriggerCount: entry.extraTriggerCount,
-        report,
+        report: mergedReport,
         history,
     };
 
     // Compact live terminal output + persistent browser terminal log
-    const badge = report.ok
-        ? (report.warningCount > 0 ? '\x1b[33mPASS (WARN)\x1b[0m' : '\x1b[32mPASS\x1b[0m')
+    const badge = mergedReport.ok
+        ? (mergedReport.warningCount > 0 ? '\x1b[33mPASS (WARN)\x1b[0m' : '\x1b[32mPASS\x1b[0m')
         : '\x1b[31mFAIL\x1b[0m';
-    const plainBadge = report.ok ? (report.warningCount > 0 ? 'PASS (WARN)' : 'PASS') : 'FAIL';
+    const plainBadge = mergedReport.ok ? (mergedReport.warningCount > 0 ? 'PASS (WARN)' : 'PASS') : 'FAIL';
     const trigStr = entry.triggers.join(', ') + (entry.extraTriggerCount > 0 ? ` (+${entry.extraTriggerCount} more)` : '');
-    console.log(`[${formatTime(report.timestamp)}] #${scanCounter} ${badge} | ${report.errorCount} err, ${report.warningCount} warn | ${report.durationMs}ms | ${trigStr}`);
-    const logLines = [`#${scanCounter} ${plainBadge} | ${report.errorCount} err, ${report.warningCount} warn | ${report.durationMs}ms | ${trigStr}`];
-    if (!report.ok) {
-        for (const sec of report.sections) {
+    console.log(`[${formatTime(mergedReport.timestamp)}] #${scanId} ${badge} | ${mergedReport.errorCount} err, ${mergedReport.warningCount} warn | ${report.durationMs}ms | ${trigStr}`);
+    const logLines = [`#${scanId} ${plainBadge} | ${mergedReport.errorCount} err, ${mergedReport.warningCount} warn | ${report.durationMs}ms | ${trigStr}`];
+    if (!mergedReport.ok) {
+        for (const sec of mergedReport.sections) {
+            if (!validIds.includes(sec.id) && sec.id !== 'fatal') continue;
             for (const e of sec.errors) {
-                console.error(`  \x1b[31m[ERROR]\x1b[0m ${e.message}`);
-                logLines.push(`  [ERROR] ${e.message}`);
+                const tag = e.validator || sec.validator || sec.id;
+                const loc = e.file ? `${e.file}${e.line ? `:${e.line}` : ''}` : '';
+                const text = (loc && !e.message.startsWith(loc) && !e.message.includes(`ERROR: ${loc}`))
+                    ? `${loc} — ${e.message}`
+                    : e.message;
+                console.error(`  \x1b[31m[ERROR][${tag}]\x1b[0m ${text}`);
+                logLines.push(`  [ERROR][${tag}] ${text}`);
             }
         }
     }
-    appendLog('scan', logLines.join('\n'), !report.ok ? 'error' : (report.warningCount > 0 ? 'warn' : 'ok'));
+    appendLog('scan', logLines.join('\n'), !mergedReport.ok ? 'error' : (mergedReport.warningCount > 0 ? 'warn' : 'ok'));
 
     broadcastState();
+    broadcastScanning();
+    return latestState;
+}
+
+async function runLane(laneKey, triggerFiles, checkIds, opts = {}) {
+    if (inFlightByLane.has(laneKey)) {
+        const existing = queuedByLane.get(laneKey);
+        if (existing) {
+            existing.triggers = [...new Set([...existing.triggers, ...triggerFiles])];
+            existing.checkIds = [...new Set([...existing.checkIds, ...checkIds])];
+        } else {
+            queuedByLane.set(laneKey, { triggers: [...triggerFiles], checkIds: [...checkIds], opts });
+        }
+        await inFlightByLane.get(laneKey);
+        if (queuedByLane.has(laneKey)) {
+            const next = queuedByLane.get(laneKey);
+            queuedByLane.delete(laneKey);
+            return runLane(laneKey, next.triggers, next.checkIds, next.opts);
+        }
+        return latestState;
+    }
+
+    const p = runCheckSubset(triggerFiles, checkIds, opts).finally(() => {
+        inFlightByLane.delete(laneKey);
+    });
+    inFlightByLane.set(laneKey, p);
+    const result = await p;
+    if (queuedByLane.has(laneKey)) {
+        const next = queuedByLane.get(laneKey);
+        queuedByLane.delete(laneKey);
+        return runLane(laneKey, next.triggers, next.checkIds, next.opts);
+    }
+    return result;
+}
+
+async function executeScan(triggerFiles = ['startup'], opts = {}) {
+    // Targeted single-suite run uses its own independent lane so it can run immediately
+    // even while another suite (e.g. 8. GLSL Compiler) is still running!
+    if (opts.onlyCheck && ALL_CHECK_IDS.includes(opts.onlyCheck)) {
+        return runLane(opts.onlyCheck, triggerFiles, [opts.onlyCheck], { isPartial: true, resetCache: true });
+    }
+
+    // Full scan splits fast static suites (1-7) and heavy GLSL compiler (8) into independent lanes:
+    // Suites 1-7 update the dashboard in ~200ms while Suite 8 compiles concurrently in its own lane.
+    const activeIds = ALL_CHECK_IDS.filter((id) => !disabledChecks.has(id));
+    const staticIds = activeIds.filter((id) => id !== 'glslCompile');
+    const runGlsl = activeIds.includes('glslCompile');
+
+    const tasks = [];
+    if (staticIds.length > 0 || !runGlsl) {
+        tasks.push(runLane('static', triggerFiles, staticIds, { isPartial: false }));
+    }
+    if (runGlsl) {
+        tasks.push(runLane('glslCompile', triggerFiles, ['glslCompile'], { isPartial: true }));
+    }
+    await Promise.all(tasks);
     return latestState;
 }
 
 if (ONCE) {
-    const state = executeScan(['--once']);
+    const state = await executeScan(['--once']);
     process.exit(state.report.ok ? 0 : 1);
 }
 
@@ -430,19 +651,15 @@ function parseLangSimple(filePath) {
 }
 
 function checkColorTags(key, enVal, trVal) {
-    if (!key.endsWith('.comment')) return { ok: true, expected: [], error: null };
-    const enOpens = (enVal.match(/§[0-9a-f]/gi) || []).map((c) => c.toLowerCase());
-    const trOpens = (trVal.match(/§[0-9a-f]/gi) || []).map((c) => c.toLowerCase());
-    const trResets = (trVal.match(/§r/gi) || []).length;
-    if (trOpens.length !== trResets) {
-        return { ok: false, expected: enOpens, error: `Unbalanced § tags (${trOpens.length} color vs ${trResets} §r)` };
+    if (!key.endsWith('.comment') && !enVal.includes('§') && !trVal.includes('§')) {
+        return { ok: true, expected: [], error: null };
     }
-    const a = [...enOpens].sort().join(',');
-    const b = [...trOpens].sort().join(',');
-    if (a !== b) {
-        return { ok: false, expected: enOpens, error: `Expected [${a || 'none'}], found [${b || 'none'}]` };
-    }
-    return { ok: true, expected: enOpens, error: null };
+    const cmp = compareMcFormatting(enVal, trVal, 'en_US.lang');
+    return {
+        ok: cmp.ok,
+        expected: cmp.expected,
+        error: cmp.errors.length > 0 ? cmp.errors.join('; ') : null,
+    };
 }
 
 function getLangList() {
@@ -706,7 +923,7 @@ function getLangEntries(locale) {
         const value = te ? te.value : '';
         let status = 'missing';
         let colorError = null;
-        const expectedColors = key.endsWith('.comment') ? (se.value.match(/§[0-9a-f]/gi) || []) : [];
+        const expectedColors = (key.endsWith('.comment') || se.value.includes('§')) ? analyzeMcFormatting(se.value).codes : [];
         if (te) {
             present++;
             g.present++;
@@ -1065,10 +1282,15 @@ function renderDashboardHtml() {
   .top-nav button.viewBtn.active { background: transparent; color: var(--accent); border-bottom-color: var(--accent); }
   @media (max-width: 780px) { .header-top { flex-wrap: wrap; } }
   .pill.skipped { background: var(--code-bg); color: var(--muted); border: 1px solid var(--border); }
-  .adv-drawer { background: var(--surface); border-bottom: 1px solid var(--border); padding: 12px 20px; }
-  .adv-inner { max-width: var(--page-max); margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
-  .area-grid { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.83rem; }
+  .adv-drawer { background: var(--surface); border-bottom: 1px solid var(--border); padding: 0; }
+  .adv-inner { max-width: var(--page-max); margin: 0 auto; padding: 12px 20px; display: flex; flex-direction: column; gap: 10px; }
+  .area-grid { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 0.83rem; }
   .area-grid label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .area-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+  .area-chip.running { border-color: var(--warn); background: var(--warn-bg); }
+  .area-run-btn { padding: 1px 6px; font-size: 0.72rem; border-radius: 4px; line-height: 1.3; }
+  .pill.scanning { background: var(--warn-bg); color: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
   h1 { margin: 0; font-size: 1.1rem; display: flex; align-items: center; gap: 10px; }
   .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: 0.78rem; letter-spacing: 0.03em; white-space: nowrap; }
   .pill.pass { background: var(--pass-bg); color: var(--pass); }
@@ -1116,7 +1338,9 @@ function renderDashboardHtml() {
   .sec-title { font-weight: 700; font-size: 0.95rem; }
   .sec-sum { font-size: 0.84rem; color: var(--muted); margin-top: 4px; }
   .issues { list-style: none; padding: 0; margin: 10px 0 0; display: flex; flex-direction: column; gap: 6px; }
-  .issue { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.8rem; padding: 6px 9px; border-radius: 6px; word-break: break-word; }
+  .issue { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.8rem; padding: 6px 9px; border-radius: 6px; word-break: break-word; white-space: pre-wrap; }
+  .issue-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 3px; }
+  .issue-loc { font-size: 0.74rem; padding: 1px 6px; border-radius: 4px; background: rgba(128,128,128,0.18); color: var(--fg); }
   .issue.err { background: var(--fail-bg); color: var(--fail); }
   .issue.warn { background: var(--warn-bg); color: var(--warn); }
   .meta { font-size: 0.8rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 14px; }
@@ -1339,13 +1563,30 @@ function renderDashboardHtml() {
     </div>
     <div class="area-grid">
       <strong style="color:var(--muted)">Active scan areas:</strong>
-      <label><input type="checkbox" class="areaChk" value="includes" checked> 1. Includes &amp; GLSL</label>
-      <label><input type="checkbox" class="areaChk" value="worlds" checked> 2. World Wrappers</label>
-      <label><input type="checkbox" class="areaChk" value="dimOptions" checked> 3. Dim Options</label>
-      <label><input type="checkbox" class="areaChk" value="ids" checked> 4. Block/Entity IDs</label>
-      <label><input type="checkbox" class="areaChk" value="contracts" checked> 5. Pipeline &amp; 2x8 Menus</label>
-      <label><input type="checkbox" class="areaChk" value="lang" checked> 6. en_US.lang &amp; Stale Keys</label>
-      <label><input type="checkbox" class="areaChk" value="docs" checked> 7. Docs &amp; SVG</label>
+      <button type="button" id="areasAllBtn" class="area-run-btn">All</button>
+      <button type="button" id="areasNoneBtn" class="area-run-btn">None</button>
+      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="includes" checked> 1. Includes &amp; GLSL</label><button type="button" class="area-run-btn runOneBtn" data-check="includes" title="Run only this validator now">&#9654;</button></span>
+      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="worlds" checked> 2. World Wrappers</label><button type="button" class="area-run-btn runOneBtn" data-check="worlds" title="Run only this validator now">&#9654;</button></span>
+      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="dimOptions" checked> 3. Dim Options</label><button type="button" class="area-run-btn runOneBtn" data-check="dimOptions" title="Run only this validator now">&#9654;</button></span>
+      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="ids" checked> 4. Block/Entity IDs</label><button type="button" class="area-run-btn runOneBtn" data-check="ids" title="Run only this validator now">&#9654;</button></span>
+      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="contracts" checked> 5. Pipeline &amp; 2x8 Menus</label><button type="button" class="area-run-btn runOneBtn" data-check="contracts" title="Run only this validator now">&#9654;</button></span>
+      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="lang" checked> 6. en_US.lang &amp; Stale Keys</label><button type="button" class="area-run-btn runOneBtn" data-check="lang" title="Run only this validator now">&#9654;</button></span>
+      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="docs" checked> 7. Docs &amp; SVG</label><button type="button" class="area-run-btn runOneBtn" data-check="docs" title="Run only this validator now">&#9654;</button></span>
+      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="quirks" checked> 9. Driver Quirks</label><button type="button" class="area-run-btn runOneBtn" data-check="quirks" title="Run only Driver Quirks validator now">&#9654;</button></span>
+      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="glslCompile" checked> 8. GLSL Compiler</label><button type="button" class="area-run-btn runOneBtn" data-check="glslCompile" title="Run only GLSL Compiler now">&#9654;</button></span>
+    </div>
+    <div class="area-grid" style="margin-top:8px">
+      <strong style="color:var(--muted)">GLSL &amp; Log options:</strong>
+      <label style="display:inline-flex;align-items:center;gap:6px">GLSL backend
+        <select id="advGlslBackendSelect" style="padding:2px 6px">
+          <option value="auto">Auto (glslang &rarr; GPU driver)</option>
+          <option value="glslang">glslangValidator (strict)</option>
+          <option value="driver">GPU OpenGL Driver (glCompileShader)</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="advGlslMatrixChk"> GLSL macro matrix (--glsl-matrix)</label>
+      <label><input type="checkbox" id="advGlslAllWorldsChk"> Compile all world wrappers (--glsl-all-worlds)</label>
+      <label style="display:inline-flex;align-items:center;gap:6px">Log file max scans <input type="number" id="advLogMaxInput" min="0" max="500" value="1" style="width:68px;padding:2px 6px"> <span style="color:var(--muted);font-size:0.76rem">(0 = off)</span></label>
     </div>
     <div id="advNote" class="meta">Tip: Pause scanning or uncheck specific areas while refactoring files manually in your text editor. Auto-correction is strictly OFF unless enabled above.</div>
   </div>
@@ -1396,6 +1637,18 @@ function renderDashboardHtml() {
       </div>
       <div class="ui-micro-label first"><span>Recent Watcher Scans (Read-Only)</span></div>
       <div id="historyCol"></div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <div class="sec-head" style="margin-bottom:4px">
+        <span class="sec-title">Validator Log File</span>
+        <span id="valLogPill" class="pill pass">max 1</span>
+      </div>
+      <div class="ui-micro-label first"><span id="valLogPathLabel" class="mono">tools/.logs/validator.log</span><span>Plain-text rolling log</span></div>
+      <div class="btn-row" style="margin-top:6px;margin-bottom:8px">
+        <button type="button" id="refreshValLogBtn" style="padding:3px 8px;font-size:0.75rem">Refresh Log</button>
+        <button type="button" id="copyValLogBtn" style="padding:3px 8px;font-size:0.75rem">Copy Log</button>
+      </div>
+      <pre id="validatorLogPreview" class="term-log" style="margin:0;max-height:260px;white-space:pre-wrap">Loading validator.log...</pre>
     </div>
   </aside>
 </main>
@@ -1531,6 +1784,56 @@ function renderDashboardHtml() {
           <button onclick="runTool('pipeline/set-glsl.mjs',['--status'])">Inspect Status</button>
           <button onclick="execSetGlsl(false)">Audit / Dry Run</button>
           <button class="applyBtn" onclick="execSetGlsl(true)">Apply GLSL Spec</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="sec-title">Per-Program GLSL Override (<span class="mono">set-glsl.mjs --program</span>)</div>
+        <div class="sec-sum">Pin an exact GLSL version (<span class="mono">--pin</span>), set a minimum version floor (<span class="mono">--min</span>), or clear a program override (<span class="mono">--clear</span>) in <span class="mono">pack.config.json</span>.</div>
+        <div class="form-grid" style="grid-template-columns:1fr 1fr;margin-top:8px">
+          <label class="field">Program Name (--program)
+            <input id="pglsl-name" placeholder="e.g. gbuffers_line / clrwl_shadow_distort / composite15">
+          </label>
+          <label class="field">Override Mode
+            <select id="pglsl-mode" onchange="syncProgGlslUI()">
+              <option value="min" selected>Minimum Floor (--min)</option>
+              <option value="pin">Pin Exact Version (--pin)</option>
+              <option value="clear">Remove Override (--clear)</option>
+            </select>
+          </label>
+          <label class="field">Program GLSL Version
+            <select id="pglsl-ver">
+              <option value="120">120</option>
+              <option value="130">130</option>
+              <option value="150">150</option>
+              <option value="330" selected>330</option>
+              <option value="400">400</option>
+              <option value="410">410</option>
+              <option value="420">420</option>
+              <option value="430">430</option>
+              <option value="450">450</option>
+              <option value="460">460</option>
+            </select>
+          </label>
+          <label class="field">Program Profile
+            <select id="pglsl-prof">
+              <option value="compatibility" selected>compatibility</option>
+              <option value="core">core</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-grid" style="grid-template-columns:1fr;margin-top:6px">
+          <label class="field">Reason (--reason, optional)
+            <input id="pglsl-reason" placeholder="e.g. Iris line shader requires core profile (>=330)">
+          </label>
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" id="pglsl-headers" checked> Rewrite #version headers for this program (--update-headers)</label>
+          <label><input type="checkbox" id="pglsl-reqprof"> Enforce requiredProfile strictly (--profile)</label>
+        </div>
+        <div class="btn-row">
+          <button onclick="execSetProgramGlsl(false)">Audit / Dry Run</button>
+          <button class="applyBtn" onclick="execSetProgramGlsl(true)">Apply Override</button>
         </div>
       </div>
     </div>
@@ -2596,6 +2899,65 @@ async function execSetGlsl(apply) {
   }
 }
 
+function syncProgGlslUI() {
+  const mode = val('pglsl-mode') || 'min';
+  const isClear = mode === 'clear';
+  ['pglsl-ver', 'pglsl-prof', 'pglsl-reason', 'pglsl-reqprof'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = isClear;
+  });
+}
+
+async function execSetProgramGlsl(apply) {
+  const prog = val('pglsl-name');
+  if (!prog) return alert('Enter a program name (e.g. gbuffers_line or clrwl_shadow_distort).');
+  const mode = val('pglsl-mode') || 'min';
+  const args = ['--program', prog];
+  if (mode === 'clear') {
+    args.push('--clear');
+  } else {
+    const num = Number(val('pglsl-ver') || 330);
+    const prof = val('pglsl-prof') || 'compatibility';
+    const spec = num < 150 ? String(num) : (num + ' ' + prof);
+    args.push(mode === 'pin' ? '--pin' : '--min', spec);
+    if (chk('pglsl-reqprof') && num >= 150) args.push('--profile', prof);
+    const reason = val('pglsl-reason');
+    if (reason) args.push('--reason', reason);
+  }
+  if (chk('pglsl-headers')) args.push('--update-headers');
+  if (apply) args.push('--apply');
+  await runTool('pipeline/set-glsl.mjs', args, apply);
+  if (apply) await loadGlslSpecInfo();
+}
+
+let lastValidatorLogText = '';
+async function loadValidatorLogFile() {
+  const el = document.getElementById('validatorLogPreview');
+  const pathEl = document.getElementById('valLogPathLabel');
+  const pillEl = document.getElementById('valLogPill');
+  if (!el) return;
+  try {
+    const res = await fetch('/api/validator-log');
+    const d = await res.json();
+    if (pathEl && d.path) pathEl.textContent = d.path;
+    if (pillEl) {
+      if (!d.enabled || d.maxEntries === 0) {
+        pillEl.className = 'pill skipped';
+        pillEl.textContent = 'OFF';
+      } else {
+        pillEl.className = 'pill pass';
+        pillEl.textContent = 'max ' + d.maxEntries;
+      }
+    }
+    lastValidatorLogText = d.content || '';
+    el.textContent = d.exists
+      ? (d.content || '(validator.log is empty)')
+      : 'No validator.log written yet (run a scan or set max scans >= 1).';
+  } catch (e) {
+    el.textContent = 'Failed to load validator.log: ' + e.message;
+  }
+}
+
 function execPromote(apply) {
   const name = val('pm-name');
   const args = name ? ['--promote', name] : ['--mirror'];
@@ -2693,8 +3055,73 @@ function execCloneDim(apply) {
   runLangUtil(args, apply);
 }
 
+const CLIENT_CHECK_LABELS = {
+  includes: '1. Includes & GLSL',
+  worlds: '2. World Wrappers',
+  dimOptions: '3. Dim Options',
+  ids: '4. Block/Entity IDs',
+  contracts: '5. Pipeline & Menus',
+  lang: '6. Localization',
+  docs: '7. Docs & SVG',
+  quirks: '9. Driver Quirks',
+  glslCompile: '8. GLSL Compiler',
+};
+let activeScanIds = new Set();
+
+function formatClientScanningLabel() {
+  const ids = [...activeScanIds];
+  if (ids.length === 0) return '';
+  if (ids.length <= 2) return 'SCANNING: ' + ids.map((id) => CLIENT_CHECK_LABELS[id] || id).join(', ');
+  return 'SCANNING: ' + ids.length + ' suites (' + ids.slice(0, 2).map((id) => CLIENT_CHECK_LABELS[id] || id).join(', ') + '…)';
+}
+
+function applyScanningIndicators() {
+  const ids = [...activeScanIds];
+  const isScanning = ids.length > 0;
+  const label = formatClientScanningLabel();
+
+  const pill = document.getElementById('statusPill');
+  const hp = document.getElementById('dashHealthPill');
+  if (isScanning) {
+    if (pill) { pill.className = 'pill scanning'; pill.innerHTML = '<span class="dot"></span><span>' + esc(label) + '</span>'; }
+    if (hp) { hp.className = 'pill scanning'; hp.textContent = label; }
+  }
+
+  document.querySelectorAll('.runOneBtn').forEach((btn) => {
+    const cid = btn.dataset.check;
+    const running = activeScanIds.has(cid);
+    btn.disabled = running;
+    btn.textContent = running ? '…' : '▶';
+    const chip = btn.closest('.area-chip');
+    if (chip) chip.classList.toggle('running', running);
+  });
+
+  document.querySelectorAll('[data-sec-card]').forEach((card) => {
+    const sid = card.dataset.secCard;
+    const running = activeScanIds.has(sid);
+    const runBtn = card.querySelector('.secRunBtn');
+    const secPill = card.querySelector('.secStatusPill');
+    if (runBtn) {
+      runBtn.disabled = running;
+      runBtn.textContent = running ? 'Scanning…' : '▶ Run';
+    }
+    if (secPill) {
+      if (running) {
+        secPill.className = 'pill scanning secStatusPill';
+        secPill.textContent = 'SCANNING…';
+      } else if (secPill.dataset.baseCls) {
+        secPill.className = 'pill ' + secPill.dataset.baseCls + ' secStatusPill';
+        secPill.textContent = secPill.dataset.baseTxt;
+      }
+    }
+  });
+}
+
 function render() {
   if (!state || !state.report) return;
+  if (Array.isArray(state.activeScans)) {
+    activeScanIds = new Set(state.activeScans);
+  }
   const r = state.report;
   const pill = document.getElementById('statusPill');
   const cls = state.paused ? 'warn' : (!r.ok ? 'fail' : (r.warningCount > 0 ? 'warn' : 'pass'));
@@ -2717,24 +3144,52 @@ function render() {
   pauseBtn.classList.toggle('active', Boolean(state.paused));
   document.getElementById('advPauseChk').checked = Boolean(state.paused);
   document.getElementById('advAutoFixChk').checked = Boolean(state.autoFixOnSave);
+  const mxChk = document.getElementById('advGlslMatrixChk');
+  if (mxChk) mxChk.checked = Boolean(state.glslMatrix);
+  const awChk = document.getElementById('advGlslAllWorldsChk');
+  if (awChk) awChk.checked = Boolean(state.glslAllWorlds);
+  const bkSel = document.getElementById('advGlslBackendSelect');
+  if (bkSel && state.glslBackend) bkSel.value = state.glslBackend;
+  const lmIn = document.getElementById('advLogMaxInput');
+  if (lmIn && document.activeElement !== lmIn && state.validatorLogMax !== undefined) {
+    lmIn.value = String(state.validatorLogMax);
+  }
   document.querySelectorAll('.areaChk').forEach((c) => {
     c.checked = !disabledArr.includes(c.value);
   });
 
   const q = searchTerm.trim().toLowerCase();
   const secHtml = r.sections.map((sec) => {
-    const errs = (filterMode === 'warnings' ? [] : sec.errors).filter((i) => !q || i.message.toLowerCase().includes(q));
-    const warns = (filterMode === 'errors' ? [] : sec.warnings).filter((i) => !q || i.message.toLowerCase().includes(q));
+    const secTag = sec.validator || sec.id || 'pack';
+    const matchIssue = (i) => {
+      if (!q) return true;
+      const loc = i.file ? (i.file + (i.line ? ':' + i.line : '')) : '';
+      return i.message.toLowerCase().includes(q)
+        || String(i.validator || secTag).toLowerCase().includes(q)
+        || loc.toLowerCase().includes(q);
+    };
+    const errs = (filterMode === 'warnings' ? [] : sec.errors).filter(matchIssue);
+    const warns = (filterMode === 'errors' ? [] : sec.warnings).filter(matchIssue);
     const pillCls = sec.status;
     const pillTxt = sec.status === 'skipped'
       ? 'SKIPPED'
       : (sec.status === 'fail' ? sec.errors.length + ' error(s)' : (sec.status === 'warn' ? sec.warnings.length + ' warn(s)' : 'OK'));
+    const fmtIssue = (cls, lvl, i) => {
+      const tag = i.validator || secTag;
+      const loc = i.file ? (i.file + (i.line ? ':' + i.line : '')) : '';
+      const head = '<div class="issue-head"><strong>[' + lvl + '][' + esc(tag) + ']</strong>' +
+        (loc ? '<span class="issue-loc">' + esc(loc) + '</span>' : '') + '</div>';
+      return '<li class="issue ' + cls + '">' + head + esc(i.message) + '</li>';
+    };
     const items = [
-      ...errs.map((i) => '<li class="issue err">[ERROR] ' + esc(i.message) + '</li>'),
-      ...warns.map((i) => '<li class="issue warn">[WARN]  ' + esc(i.message) + '</li>'),
+      ...errs.map((i) => fmtIssue('err', 'ERROR', i)),
+      ...warns.map((i) => fmtIssue('warn', 'WARN', i)),
     ].join('');
-    return '<div class="card">' +
-      '<div class="sec-head"><span class="sec-title">' + esc(sec.title) + '</span><span class="pill ' + pillCls + '">' + pillTxt + '</span></div>' +
+    return '<div class="card" data-sec-card="' + esc(sec.id || '') + '">' +
+      '<div class="sec-head"><span class="sec-title">' + esc(sec.title) + '</span>' +
+      '<div style="display:inline-flex;align-items:center;gap:6px">' +
+      (sec.id && sec.id !== 'fatal' ? '<button type="button" class="area-run-btn secRunBtn" onclick="runSingleCheck(' + JSON.stringify(sec.id).replace(/"/g, '&quot;') + ')" title="Run only this validator now">&#9654; Run</button>' : '') +
+      '<span class="pill ' + pillCls + ' secStatusPill" data-base-cls="' + pillCls + '" data-base-txt="' + esc(pillTxt) + '">' + pillTxt + '</span></div></div>' +
       '<div class="sec-sum">' + esc(sec.summary) + '</div>' +
       (items ? '<ul class="issues">' + items + '</ul>' : '') +
       '</div>';
@@ -2756,6 +3211,8 @@ function render() {
   }).join('');
   document.getElementById('historyCol').innerHTML = histHtml;
   renderDashboardSummary();
+  applyScanningIndicators();
+  loadValidatorLogFile();
 }
 
 function renderDashboardSummary() {
@@ -2957,17 +3414,19 @@ function syncMcEditor(ta) {
   }
   const bal = root.querySelector('.mc-bal');
   if (bal) {
-    const opens = (ta.value.match(/§[0-9a-f]/gi) || []).length;
-    const resets = (ta.value.match(/§r/gi) || []).length;
-    if (opens === 0 && resets === 0) {
+    const info = analyzeMcClient(ta.value);
+    if (info.codes.length === 0 && info.resetCount === 0 && info.invalidCodes.length === 0) {
       bal.className = 'mc-bal';
       bal.textContent = '';
-    } else if (opens === resets) {
+    } else if (info.invalidCodes.length > 0) {
+      bal.className = 'mc-bal warn';
+      bal.textContent = 'Invalid: ' + info.invalidCodes.join(', ');
+    } else if (info.balanced) {
       bal.className = 'mc-bal ok';
-      bal.textContent = '§ balanced (' + opens + ')';
+      bal.textContent = '§ balanced (' + info.spanCount + ')';
     } else {
       bal.className = 'mc-bal warn';
-      bal.textContent = opens + ' § / ' + resets + ' §r';
+      bal.textContent = info.spanCount + ' § / ' + info.resetCount + ' §r';
     }
   }
 }
@@ -3030,15 +3489,44 @@ function wireMcEditors(scope = document) {
   });
 }
 
+function analyzeMcClient(val) {
+  const text = String(val || '');
+  const codes = [];
+  const invalidCodes = [];
+  let active = false, spanCount = 0, resetCount = 0, unclosedSpans = 0, strayResets = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== '§') continue;
+    if (i + 1 >= text.length) { invalidCodes.push('§(EOF)'); continue; }
+    const ch = text[i + 1].toLowerCase();
+    i++;
+    if (ch === 'r') {
+      resetCount++;
+      if (!active) strayResets++; else active = false;
+    } else if (/^[0-9a-f]$/.test(ch)) {
+      codes.push('§' + ch);
+      if (active) unclosedSpans++;
+      active = true;
+      spanCount++;
+    } else if (/^[k-o]$/.test(ch)) {
+      codes.push('§' + ch);
+      if (!active) { active = true; spanCount++; }
+    } else {
+      invalidCodes.push('§' + text[i]);
+    }
+  }
+  if (active) unclosedSpans++;
+  return { codes, invalidCodes, spanCount, resetCount, unclosedSpans, strayResets, balanced: invalidCodes.length === 0 && unclosedSpans === 0 && strayResets === 0 };
+}
+
 function checkColorClient(key, enVal, trVal) {
-  if (!key.endsWith('.comment') || !trVal) return null;
-  const enOpens = (enVal.match(/§[0-9a-f]/gi) || []).map((c) => c.toLowerCase());
-  const trOpens = (trVal.match(/§[0-9a-f]/gi) || []).map((c) => c.toLowerCase());
-  const trResets = (trVal.match(/§r/gi) || []).length;
-  if (trOpens.length !== trResets) return 'Unbalanced § tags (' + trOpens.length + ' color vs ' + trResets + ' §r)';
-  const a = [...enOpens].sort().join(',');
-  const b = [...trOpens].sort().join(',');
-  if (a !== b) return 'Color mismatch: expected [' + (a || 'none') + '], found [' + (b || 'none') + ']';
+  if (!trVal || (!key.endsWith('.comment') && !enVal.includes('§') && !trVal.includes('§'))) return null;
+  const s = analyzeMcClient(enVal);
+  const t = analyzeMcClient(trVal);
+  if (t.invalidCodes.length > 0) return 'Invalid § code(s): [' + t.invalidCodes.join(', ') + ']';
+  if (t.unclosedSpans > 0 || t.strayResets > 0) return 'Unbalanced § tags (' + t.spanCount + ' styled span(s) vs ' + t.resetCount + ' §r)';
+  const a = [...s.codes].sort().join(',');
+  const b = [...t.codes].sort().join(',');
+  if (a !== b) return '§ tag mismatch: expected [' + (a || 'none') + '], found [' + (b || 'none') + ']';
   return null;
 }
 
@@ -4889,11 +5377,52 @@ document.getElementById('advToggleBtn').addEventListener('click', () => {
 document.getElementById('pauseBtn').addEventListener('click', () => pushScanConfig({ paused: !(state && state.paused) }));
 document.getElementById('advPauseChk').addEventListener('change', (e) => pushScanConfig({ paused: e.target.checked }));
 document.getElementById('advAutoFixChk').addEventListener('change', (e) => pushScanConfig({ autoFixOnSave: e.target.checked }));
+document.getElementById('advGlslBackendSelect').addEventListener('change', (e) => pushScanConfig({ glslBackend: e.target.value }));
+document.getElementById('advGlslMatrixChk').addEventListener('change', (e) => pushScanConfig({ glslMatrix: e.target.checked }));
+document.getElementById('advGlslAllWorldsChk').addEventListener('change', (e) => pushScanConfig({ glslAllWorlds: e.target.checked }));
+document.getElementById('advLogMaxInput').addEventListener('change', (e) => {
+  const n = Math.max(0, Math.min(500, Math.floor(Number(e.target.value) || 0)));
+  e.target.value = String(n);
+  pushScanConfig({ validatorLogMax: n });
+});
+document.getElementById('refreshValLogBtn').addEventListener('click', () => loadValidatorLogFile());
+document.getElementById('copyValLogBtn').addEventListener('click', () => {
+  if (lastValidatorLogText && navigator.clipboard) navigator.clipboard.writeText(lastValidatorLogText);
+});
+async function runSingleCheck(checkId) {
+  activeScanIds.add(checkId);
+  applyScanningIndicators();
+  try {
+    const res = await fetch('/api/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ onlyCheck: checkId }),
+    });
+    const d = await res.json();
+    if (d && d.report) { state = d; render(); }
+  } catch (e) {
+    activeScanIds.delete(checkId);
+    render();
+  }
+}
+
 document.querySelectorAll('.areaChk').forEach((c) => {
   c.addEventListener('change', () => {
     const disabled = [...document.querySelectorAll('.areaChk')].filter((x) => !x.checked).map((x) => x.value);
     pushScanConfig({ disabledChecks: disabled });
   });
+});
+document.getElementById('areasAllBtn').addEventListener('click', () => {
+  document.querySelectorAll('.areaChk').forEach((x) => { x.checked = true; });
+  pushScanConfig({ disabledChecks: [] });
+});
+document.getElementById('areasNoneBtn').addEventListener('click', () => {
+  document.querySelectorAll('.areaChk').forEach((x) => { x.checked = false; });
+  const allIds = [...document.querySelectorAll('.areaChk')].map((x) => x.value);
+  pushScanConfig({ disabledChecks: allIds });
+});
+document.querySelectorAll('.runOneBtn').forEach((btn) => {
+  btn.addEventListener('click', () => runSingleCheck(btn.dataset.check));
 });
 document.getElementById('runAutoFixBtn').addEventListener('click', async () => {
   const res = await fetch('/api/autofix', { method: 'POST' });
@@ -4960,6 +5489,14 @@ document.addEventListener('keydown', (e) => {
 });
 
 const es = new EventSource('/events');
+es.addEventListener('scanning', (ev) => {
+  try {
+    const d = JSON.parse(ev.data);
+    activeScanIds = new Set(Array.isArray(d.activeScans) ? d.activeScans : []);
+    if (activeScanIds.size > 0) applyScanningIndicators();
+    else render();
+  } catch {}
+});
 es.addEventListener('scan', (ev) => {
   state = JSON.parse(ev.data);
   render();
@@ -5021,22 +5558,36 @@ if (!NO_HTTP) {
             return;
         }
         if (url.pathname === '/api/scan' && req.method === 'POST') {
-            const next = executeScan(['manual-rescan']);
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify(next));
+            readJsonBody(req)
+                .then((body) => {
+                    const onlyCheck = body && typeof body.onlyCheck === 'string' && ALL_CHECK_IDS.includes(body.onlyCheck)
+                        ? body.onlyCheck
+                        : null;
+                    return executeScan(['manual-rescan'], { onlyCheck });
+                })
+                .then((next) => {
+                    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+                    res.end(JSON.stringify(next));
+                })
+                .catch((e) => {
+                    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+                    res.end(JSON.stringify({ error: String(e?.message || e) }));
+                });
             return;
         }
         if (url.pathname === '/api/toggle-docs' && req.method === 'POST') {
             if (disabledChecks.has('docs')) disabledChecks.delete('docs');
             else disabledChecks.add('docs');
-            const next = executeScan([disabledChecks.has('docs') ? 'docs-disabled' : 'docs-enabled']);
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify(next));
+            executeScan([disabledChecks.has('docs') ? 'docs-disabled' : 'docs-enabled'])
+                .then((next) => {
+                    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+                    res.end(JSON.stringify(next));
+                });
             return;
         }
         if (url.pathname === '/api/scan-config' && req.method === 'POST') {
             readJsonBody(req)
-                .then((body) => {
+                .then(async (body) => {
                     let rescanNeeded = false;
                     if (typeof body.paused === 'boolean') {
                         paused = body.paused;
@@ -5052,6 +5603,22 @@ if (!NO_HTTP) {
                         autoFixOnSave = body.autoFixOnSave;
                         console.log(`[${formatTime(new Date().toISOString())}] [AUTO-FIX] Auto-fix on save ${autoFixOnSave ? 'ENABLED' : 'DISABLED'}`);
                     }
+                    if (typeof body.glslBackend === 'string' && ['auto', 'glslang', 'driver'].includes(body.glslBackend)) {
+                        glslBackend = body.glslBackend;
+                        glslWatchState.snapshot = null;
+                        if (!disabledChecks.has('glslCompile')) rescanNeeded = true;
+                    }
+                    if (typeof body.glslMatrix === 'boolean') {
+                        glslMatrix = body.glslMatrix;
+                        if (!disabledChecks.has('glslCompile')) rescanNeeded = true;
+                    }
+                    if (typeof body.glslAllWorlds === 'boolean') {
+                        glslAllWorlds = body.glslAllWorlds;
+                        if (!disabledChecks.has('glslCompile')) rescanNeeded = true;
+                    }
+                    if (typeof body.validatorLogMax === 'number' && Number.isFinite(body.validatorLogMax)) {
+                        validatorLogMax = Math.max(0, Math.min(500, Math.floor(body.validatorLogMax)));
+                    }
                     if (Array.isArray(body.disabledChecks)) {
                         disabledChecks.clear();
                         for (const id of body.disabledChecks) {
@@ -5060,7 +5627,7 @@ if (!NO_HTTP) {
                         rescanNeeded = true;
                     }
                     if (rescanNeeded) {
-                        const next = executeScan(['scan-config-updated']);
+                        const next = await executeScan(['scan-config-updated']);
                         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
                         res.end(JSON.stringify(next));
                     } else {
@@ -5069,13 +5636,17 @@ if (!NO_HTTP) {
                                 ...latestState,
                                 paused,
                                 autoFixOnSave,
+                                glslBackend,
+                                glslMatrix,
+                                glslAllWorlds,
+                                validatorLogMax,
                                 skipDocs: disabledChecks.has('docs'),
                                 disabledChecks: [...disabledChecks],
                             };
                             broadcastState();
                         }
                         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-                        res.end(JSON.stringify(latestState || { paused, autoFixOnSave, disabledChecks: [...disabledChecks] }));
+                        res.end(JSON.stringify(latestState || { paused, autoFixOnSave, glslBackend, glslMatrix, glslAllWorlds, validatorLogMax, disabledChecks: [...disabledChecks] }));
                     }
                 })
                 .catch((e) => {
@@ -5086,9 +5657,10 @@ if (!NO_HTTP) {
         }
         if (url.pathname === '/api/autofix' && req.method === 'POST') {
             const result = runSafeAutoFix();
-            const next = executeScan(['manual-autofix']);
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: true, fixed: result.fixed, state: next }));
+            executeScan(['manual-autofix']).then((next) => {
+                res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ ok: true, fixed: result.fixed, state: next }));
+            });
             return;
         }
         if (url.pathname === '/api/run' && req.method === 'POST') {
@@ -5107,6 +5679,28 @@ if (!NO_HTTP) {
         if (url.pathname === '/api/logs' && req.method === 'GET') {
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
             res.end(JSON.stringify({ logs: terminalLogs }));
+            return;
+        }
+        if (url.pathname === '/api/validator-log' && req.method === 'GET') {
+            let cfg = {};
+            try { cfg = loadPackConfig(ROOT); } catch { /* defaults */ }
+            const resolved = resolveLogConfig(cfg, {
+                rootDir: ROOT,
+                writeLog: validatorLogMax > 0,
+                logMaxEntries: validatorLogMax,
+                logFile: validatorLogFile,
+            });
+            const exists = fs.existsSync(resolved.logPath);
+            const content = exists ? fs.readFileSync(resolved.logPath, 'utf8') : '';
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({
+                ok: true,
+                path: path.relative(ROOT, resolved.logPath).replace(/\\/g, '/'),
+                exists,
+                enabled: validatorLogMax > 0,
+                maxEntries: validatorLogMax,
+                content,
+            }));
             return;
         }
         if (url.pathname === '/api/glsl-info' && req.method === 'GET') {

@@ -44,7 +44,7 @@ Multi-dimension packs repeat the same per-dimension options (fog, sky, lighting,
 
 ## Step 4 — Preserve Minecraft `§` Color Codes & Multi-Line Tooltips
 
-Tooltips in `en_US.lang` use Minecraft color codes (`§0`–`§f`, such as `§a` green, `§e` yellow, `§c` red for performance notes, `§b` aqua for important requirements, and `§d` magenta for experimental/debug notices) and formatting codes (`§l` bold, `§o` italic, `§n` underline, `§m` strikethrough, `§k` obfuscated) closed by **`§r`**:
+Tooltips use Minecraft color codes (`§0`–`§f`) and formatting codes (`§l` bold, `§o` italic, `§n` underline, `§m` strikethrough, `§k` obfuscated), closed by **`§r`**. Color meanings are pack-specific: follow the host pack's source-language comments and contributor docs. In SDV, `§a`/`§e`/`§c` mark low/medium/high performance impact only on profile-controlled settings; `§b` marks unique or crucial user-facing dependencies and caveats; `§d` marks secret or experimental settings, including wildcard-dimension settings (never label secret settings as "debug" in player-facing text).
 
 - Keep the **exact same `§` color codes and matching `§r` resets** in your translated tooltip — only translate the words inside them.
 - Every `.comment` box uses the built-in **Live Minecraft Color Text Editor**: colors and formats render live right on the text as you type aligned directly with the English source column, a compact `§` chip toolbar (with `+ More §...` picker and `§` balance pill) appears cleanly at the bottom only while your cursor is inside the box, and unbalanced `§` tags are flagged before saving.

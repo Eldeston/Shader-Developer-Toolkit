@@ -1,6 +1,6 @@
 # GLSL Specification Manager & Stage Parity
 
-**Scope**: Pack-wide GLSL upgrades/audits (`set-glsl.mjs`), stage minimum guards, per-program GLSL overrides, and linked-stage `#version` parity  
+**Scope**: Pack-wide GLSL upgrades/audits (`set-glsl.mjs`), compiler-backed syntax validation, stage minimum guards, per-program GLSL overrides, and linked-stage `#version` parity
 **Related Docs**: [ARCHITECTURE.md](ARCHITECTURE.md) | [CLI.md](CLI.md) | [DASHBOARD.md](DASHBOARD.md)
 
 ---
@@ -9,6 +9,7 @@
 - [Philosophy: Warn, Never Auto-Rewrite Logic](#philosophy-warn-never-auto-rewrite-logic)
 - [Stage Requirements & Program Creation Guards](#stage-requirements--program-creation-guards)
 - [Per-Program GLSL Versions & Counterpart Parity](#per-program-glsl-versions--counterpart-parity)
+- [Compiler-Backed Syntax Validation](#compiler-backed-syntax-validation)
 - [Migration Audit Checks (`set-glsl.mjs`)](#migration-audit-checks-set-glslmjs)
 
 ## Philosophy: Warn, Never Auto-Rewrite Logic
@@ -37,6 +38,12 @@ In OpenGL and Iris, each linked shader program compiles independently, so an ind
 - **Per-program opt-in**: Pass `--glsl "430 compatibility"` to `create-program.mjs` (or enter it under **Other Tools → Programs → Advanced → Per-Program GLSL Override**). Every linked stage (`.vsh`, `.fsh`, `.gsh`, `.tcs`, `.tes`) of that program receives the identical `#version`, while single-stage compute shaders (`.csh`) link alone.
 - **Validator enforcement**: `validate-pack.mjs` groups every program's linked stages (`.vsh`, `.fsh`, `.gsh`, `.tcs`, `.tes`) and reports a hard **error** if counterparts disagree on `#version` or profile (e.g., `composite4.vsh` at `330 compatibility` vs `composite4.fsh` at `430 compatibility`).
 - **Special `omitVersion` mods (e.g., Voxy)**: Programs configured with `omitVersion: true` in `pack.config.json` (such as `voxy_opaque` / `voxy_translucent`) omit `#version` because the mod injects its own; `validate-pack.mjs` skips them from counterpart checks and warns if a `#version` line is accidentally added.
+
+## Compiler-Backed Syntax Validation
+
+The eighth `validate-pack.mjs` suite invokes **`glslangValidator`** in pure OpenGL mode when available in `tools/.bin/` (gitignored), via `GLSLANG_VALIDATOR` / `--glsl-compiler <path>`, or on `PATH`. Instead of injecting `GL_GOOGLE_include_directive`, it expands Iris `#include`s in JS with standard GLSL `#line <line> <sourceId>` markers, maps diagnostics back to original `shaders/` paths, and links multi-stage programs (`.vsh` + `.fsh`, etc.) with `-l` to catch cross-stage varying mismatches.
+
+Per-program policies in `pack.config.json` distinguish **pinned** (`glslVersion`), **minimum floor** (`minGlslVersion`), **required profile** (`requiredProfile`), and **mod-injected** (`omitVersion` + `injectedGlslVersion`) targets, editable individually via `set-glsl.mjs --program <name> (--pin|--min|--profile|--clear)`. Mod harnesses compile Voxy patches under `#version 460 core` (with Iris-preprocessed lenient `voxy.json` uniforms/samplers), Colorwheel snippets (`compileMode: "snippet"`), and Distant Horizons/Colorwheel/Iris host preambles natively. In `wrapper-main` layouts, `referenceWorld` is authoritative while unique `world.glsl` flag profiles are swapped only for affected programs (divergent non-reference wrappers are still compiled directly). Use `--glsl-matrix` for configured macro sweeps, `--glsl-all-worlds` for brute-force world compilation, or `--no-glsl-compile` to skip.
 
 ## Migration Audit Checks (`set-glsl.mjs`)
 

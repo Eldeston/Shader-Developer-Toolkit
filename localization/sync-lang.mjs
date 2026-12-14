@@ -18,7 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs, loadPackConfig } from '../lib/pack-config.mjs';
-import { encodeLangValue, decodeLangValue } from '../lib/mc-format.mjs';
+import { encodeLangValue, decodeLangValue, compareMcFormatting } from '../lib/mc-format.mjs';
 
 const { flags } = parseArgs(process.argv.slice(2));
 
@@ -161,12 +161,6 @@ function renderLangFromSource(srcObj, { version, onKey }) {
     return outLines;
 }
 
-function extractColorCodes(val) {
-    const opens = (val.match(/§[0-9a-f]/gi) || []).map((c) => c.toLowerCase());
-    const resets = (val.match(/§r/gi) || []).length;
-    return { opens, resets };
-}
-
 function computeTargetFormatVersion(sourceVer, missingCount, colorErrCount, forceClean = false) {
     const base = String(sourceVer || 'v1.0.0').replace(/\.[ib]$/i, '');
     if (forceClean) return base;
@@ -178,16 +172,12 @@ function computeTargetFormatVersion(sourceVer, missingCount, colorErrCount, forc
 function countMapColorIssues(srcEntries, mergedMap) {
     let count = 0;
     for (const [key, sEntry] of srcEntries) {
-        if (!key.endsWith('.comment')) continue;
         const raw = mergedMap.get(key);
         const val = typeof raw === 'string' ? raw : raw?.value;
         if (!val) continue;
-        const sCol = extractColorCodes(sEntry.value);
-        const tCol = extractColorCodes(val);
-        if (tCol.opens.length !== tCol.resets) { count++; continue; }
-        const sSorted = [...sCol.opens].sort().join(',');
-        const tSorted = [...tCol.opens].sort().join(',');
-        if (sSorted !== tSorted) count++;
+        if (!key.endsWith('.comment') && !sEntry.value.includes('§') && !val.includes('§')) continue;
+        const cmp = compareMcFormatting(sEntry.value, val, sourceLocale);
+        if (!cmp.ok) count++;
     }
     return count;
 }
@@ -208,24 +198,13 @@ function auditLocale(src, target, localeName) {
         if (tEntry.value === sEntry.value && /[A-Za-z]{3,}/.test(sEntry.value)) {
             identical.push(key);
         }
-        if (key.endsWith('.comment')) {
-            const sCol = extractColorCodes(sEntry.value);
-            const tCol = extractColorCodes(tEntry.value);
-            if (tCol.opens.length !== tCol.resets) {
+        if (key.endsWith('.comment') || sEntry.value.includes('§') || tEntry.value.includes('§')) {
+            const cmp = compareMcFormatting(sEntry.value, tEntry.value, sourceLocale);
+            for (const reason of cmp.errors) {
                 colorIssues.push({
                     key,
                     line: tEntry.line,
-                    reason: `unbalanced § tags (${tCol.opens.length} color vs ${tCol.resets} §r)`,
-                });
-            }
-            // Compare sorted multiset of color tags against en_US.lang
-            const sSorted = [...sCol.opens].sort().join(',');
-            const tSorted = [...tCol.opens].sort().join(',');
-            if (sSorted !== tSorted) {
-                colorIssues.push({
-                    key,
-                    line: tEntry.line,
-                    reason: `color tag mismatch vs ${sourceLocale} (expected [${sSorted || 'none'}], found [${tSorted || 'none'}])`,
+                    reason,
                 });
             }
         }

@@ -1,8 +1,8 @@
-# Shader Developer Toolkit (`v1.0.0`)
+# Shader Developer Toolkit (`v1.0.1`)
 
 Zero-dependency, **pack-agnostic Node.js** toolkit and browser studio for building, validating, translating, and packaging Minecraft Iris shaderpacks. Originally crafted around [Super Duper Vanilla](https://github.com/Eldeston/Super-Duper-Vanilla)'s macro-powered `wrapper-main` architecture and designed to stand on its own for brand-new or existing shaderpacks — no external packages, no build chain, and no AI agent required.
 
-- **Versioning**: Current version **`1.0.0`** (`TOOLKIT_VERSION` in `lib/pack-config.mjs`). Bump **patch** (`1.0.1`) for Super Duper Vanilla architecture/pipeline changes or toolkit fixes; bump **minor** (`1.1.0`) for **Iris** architecture or pipeline changes.
+- **Versioning**: Current version **`1.0.1`** (`TOOLKIT_VERSION` in `lib/pack-config.mjs`). Bump **patch** for Super Duper Vanilla architecture/pipeline changes or toolkit fixes; bump **minor** for **Iris** architecture or pipeline changes.
 
 ## Documentation Map
 
@@ -44,8 +44,8 @@ node tools/dev-server.mjs
   - `menus/` — `create-option.mjs`, `edit-option.mjs`, `manage-screens.mjs`
   - `dimensions/` — `sync-worlds.mjs`, `sync-dim-options.mjs`
   - `localization/` — `sync-lang.mjs`
-  - `lib/` — Shared zero-dependency internals (`pack-config.mjs`, `glsl-spec.mjs`, `option-utils.mjs`, `mc-format.mjs`)
-- **7-Suite Offline Validator**: Checks `#include`s, `#if/#endif` balance, linked-stage `#version` counterpart parity, dimension wrappers, per-dimension options, disjoint block/entity IDs, buffer contracts, `1`–`3` column `cols × 8` menu screens + BFS reachability, `en_US.lang` parity/stale keys/`§` colors, and `.docs/` links + SVG.
+  - `lib/` — Shared zero-dependency internals (`pack-config.mjs`, `glsl-spec.mjs`, `glsl-validator.mjs`, `option-utils.mjs`, `mc-format.mjs`)
+- **8-Suite Offline Validator**: Checks `#include`s, `#if/#endif` balance, linked-stage `#version` counterpart parity & per-program policies, native OpenGL `glslangValidator` compilation & cross-stage linking (`-l`) with world0-authoritative property swapping + optional `--glsl-matrix` sweeps (including Voxy `460 core` harnesses and mod snippets), dimension wrappers, per-dimension options, disjoint block/entity IDs, buffer contracts, `1`–`3` column `cols × 8` menu screens + BFS reachability, `en_US.lang` parity/stale keys/full `§[0-9a-fk-or]` format validation, and `.docs/` links + SVG. Live dashboard compiler checks remain opt-in to keep file-watch scans responsive.
 
 ## License & Attribution
 

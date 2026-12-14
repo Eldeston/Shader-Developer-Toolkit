@@ -1,6 +1,12 @@
 # Per-shaderpack configuration (each shaderpack generates/commits its own)
 pack.config.json
 
+# Optional local native binaries (e.g. glslangValidator)
+.bin/
+
+# Local validator scan logs
+.logs/
+
 # OS / editor artifacts
 .DS_Store
 Thumbs.db

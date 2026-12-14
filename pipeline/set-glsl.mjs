@@ -25,6 +25,8 @@ import {
     VALID_GLSL_VERSIONS,
     parseStrictGlslSpec,
     getSpecCapabilities,
+    resolveProgramGlslPolicy,
+    computeEffectiveGlslVersion,
     auditGlslMigration,
 } from '../lib/glsl-spec.mjs';
 
@@ -34,24 +36,155 @@ if (flags.help || flags.h) {
     console.log(`Usage:
   node tools/pipeline/set-glsl.mjs --status
   node tools/pipeline/set-glsl.mjs --to "<version> [profile]" [--update-headers] [--force] [--apply]
+  node tools/pipeline/set-glsl.mjs --program <name> (--pin "<spec>" | --min "<spec>" | --to "<spec>" | --clear) [--profile core|compatibility] [--reason "<text>"] [--update-headers] [--apply]
 
 Examples:
   node tools/pipeline/set-glsl.mjs --status
   node tools/pipeline/set-glsl.mjs --to "410 compatibility"
   node tools/pipeline/set-glsl.mjs --to "430 compatibility" --update-headers --apply
-  node tools/pipeline/set-glsl.mjs --to "330 core" --apply --force
+  node tools/pipeline/set-glsl.mjs --program gbuffers_line --min "330 core" --profile core --apply
+  node tools/pipeline/set-glsl.mjs --program composite13 --pin "430 compatibility" --update-headers --apply
+  node tools/pipeline/set-glsl.mjs --program composite13 --clear --update-headers --apply
 
 Options:
-  --status            Show current GLSL spec and allowed program stages
-  --to "<spec>"       Target GLSL spec (versions: ${VALID_GLSL_VERSIONS.join(', ')}; profiles: compatibility | core)
-  --update-headers    Also rewrite #version headers in existing shaders (respecting stageOverrides)
+  --status            Show current GLSL spec, stage caps, and per-program overrides
+  --to "<spec>"       Pack-wide target GLSL spec (or pinned spec when combined with --program)
+  --program <name>    Target a single program's stageOverrides policy (and all its world wrappers)
+  --pin "<spec>"      Hardcode/pin a program's exact GLSL version (unaffected by pack-wide upgrades)
+  --min "<spec>"      Set a program's minimum GLSL version floor (upgrades if pack exceeds floor)
+  --profile <p>       Require a specific profile for --program (core | compatibility)
+  --reason "<text>"   Optional reason stored in pack.config.json stageOverrides
+  --clear             Remove a program's stageOverrides entry (restores pack default)
+  --update-headers    Also rewrite #version headers in existing shaders (respecting overrides)
   --force             Proceed with --apply even if breaking-change guards were detected
   --apply             Write changes to pack.config.json (and #version headers if --update-headers)`);
     process.exit(0);
 }
 
 const cfg = loadPackConfig(process.cwd(), flags);
+const programName = typeof flags.program === 'string' ? flags.program.trim() : null;
 const targetRaw = flags.to || positional[0] || null;
+
+function walkProgramFiles(dir, stem, out = []) {
+    if (!fs.existsSync(dir)) return out;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walkProgramFiles(full, stem, out);
+        else {
+            const ext = path.extname(entry.name).slice(1).toLowerCase();
+            if (!['vsh', 'fsh', 'gsh', 'tcs', 'tes', 'csh', 'comp', 'vert', 'frag', 'geom'].includes(ext)) continue;
+            const fileStem = entry.name.slice(0, -(ext.length + 1));
+            if (fileStem === stem) out.push(full);
+        }
+    }
+    return out;
+}
+
+if (programName) {
+    const pinRaw = typeof flags.pin === 'string' ? flags.pin : (typeof flags.to === 'string' ? flags.to : null);
+    const minRaw = typeof flags.min === 'string' ? flags.min : null;
+    const reqProfile = typeof flags.profile === 'string' ? flags.profile.toLowerCase() : null;
+    const clearOverride = Boolean(flags.clear);
+    const apply = Boolean(flags.apply);
+    const updateHeaders = Boolean(flags['update-headers']);
+
+    if (!clearOverride && !pinRaw && !minRaw && !reqProfile) {
+        console.error('[ERROR] With --program <name>, specify --pin "<spec>", --min "<spec>", --profile <core|compatibility>, or --clear.');
+        process.exit(1);
+    }
+    if (pinRaw && minRaw) {
+        console.error('[ERROR] Pass either --pin (hardcoded) or --min (floor), not both.');
+        process.exit(1);
+    }
+    if (reqProfile && reqProfile !== 'core' && reqProfile !== 'compatibility') {
+        console.error(`[ERROR] Invalid --profile "${reqProfile}". Expected "core" or "compatibility".`);
+        process.exit(1);
+    }
+
+    let parsedSpec = null;
+    if (pinRaw || minRaw) {
+        parsedSpec = parseStrictGlslSpec(pinRaw || minRaw);
+        if (!parsedSpec.ok) {
+            console.error(`[ERROR] ${parsedSpec.error}`);
+            process.exit(1);
+        }
+    }
+
+    const nextOverrides = { ...(cfg.stageOverrides || {}) };
+    if (clearOverride) {
+        delete nextOverrides[programName];
+    } else {
+        const prev = { ...(nextOverrides[programName] || {}) };
+        if (pinRaw) {
+            prev.glslVersion = parsedSpec.raw;
+            delete prev.minGlslVersion;
+        } else if (minRaw) {
+            prev.minGlslVersion = parsedSpec.raw;
+            delete prev.glslVersion;
+        }
+        if (reqProfile) prev.requiredProfile = reqProfile;
+        if (typeof flags.reason === 'string' && flags.reason.trim()) prev.reason = flags.reason.trim();
+        nextOverrides[programName] = prev;
+    }
+
+    const previewCfg = { ...cfg, stageOverrides: nextOverrides };
+    const files = walkProgramFiles(cfg.shadersDir, programName).sort();
+    const headerUpdates = [];
+    for (const file of files) {
+        const ext = path.extname(file).slice(1).toLowerCase();
+        const policy = resolveProgramGlslPolicy(programName, ext, previewCfg);
+        if (policy.omitVersion) continue;
+        const eff = computeEffectiveGlslVersion(cfg.glslVersion, policy);
+        const raw = fs.readFileSync(file, 'utf8');
+        const vm = raw.match(/^([ \t]*#version[ \t]+)([^\r\n]+)$/m);
+        if (vm && vm[2].trim() !== eff.spec) {
+            headerUpdates.push({
+                file: path.relative(cfg.rootDir, file).replace(/\\/g, '/'),
+                from: vm[2].trim(),
+                to: eff.spec,
+            });
+        }
+    }
+
+    console.log(`Mode      : ${apply ? 'APPLY' : 'DRY RUN'} (PER-PROGRAM OVERRIDE)`);
+    console.log(`Program   : ${programName}`);
+    console.log(`Policy    : ${clearOverride ? '<cleared -> inherits pack default>' : JSON.stringify(nextOverrides[programName])}`);
+    console.log(`Headers   : ${updateHeaders ? `update ${headerUpdates.length} file(s)` : `${headerUpdates.length} file(s) would differ (pass --update-headers to sync)`}`);
+    for (const h of headerUpdates.slice(0, 12)) {
+        console.log(`  ${h.file}: #version ${h.from} -> #version ${h.to}`);
+    }
+    if (headerUpdates.length > 12) console.log(`  ... and ${headerUpdates.length - 12} more file(s)`);
+
+    if (!apply) {
+        console.log('\n[DRY RUN] No files modified. Re-run with --apply to write changes.');
+        process.exit(0);
+    }
+
+    const configPath = resolvePackConfigPath(cfg.rootDir, flags);
+    if (!fs.existsSync(configPath)) {
+        console.error(`[ERROR] Config file not found at ${configPath}.`);
+        process.exit(1);
+    }
+    const configJson = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    configJson.stageOverrides = nextOverrides;
+    fs.writeFileSync(configPath, JSON.stringify(configJson, null, 2), 'utf8');
+    console.log(`\n[WRITE] ${path.relative(cfg.rootDir, configPath).replace(/\\/g, '/')} updated stageOverrides.${programName}`);
+
+    if (updateHeaders) {
+        let updated = 0;
+        for (const h of headerUpdates) {
+            const full = path.join(cfg.rootDir, h.file);
+            const raw = fs.readFileSync(full, 'utf8');
+            const next = raw.replace(/^([ \t]*#version[ \t]+)([^\r\n]+)$/m, `$1${h.to}`);
+            if (next !== raw) {
+                fs.writeFileSync(full, next, 'utf8');
+                updated++;
+            }
+        }
+        console.log(`[WRITE] Updated #version header in ${updated} shader file(s).`);
+    }
+    process.exit(0);
+}
 
 if (flags.status || !targetRaw) {
     const caps = getSpecCapabilities(cfg.glslVersion);
@@ -65,8 +198,25 @@ if (flags.status || !targetRaw) {
     if (overrides.length > 0) {
         console.log(`Configured Stage Overrides :`);
         for (const [name, ov] of overrides) {
-            const desc = ov.omitVersion ? 'omit #version' : (ov.glslVersion || 'custom');
-            console.log(`  - ${name}: ${desc}${ov.reason ? ` (${ov.reason})` : ''}`);
+            const parts = [];
+            if (ov.omitVersion) parts.push(`omit #version${ov.injectedGlslVersion ? ` (mod injects ${ov.injectedGlslVersion})` : ''}`);
+            if (ov.glslVersion) parts.push(`pinned ${ov.glslVersion}`);
+            if (ov.minGlslVersion) parts.push(`min ${ov.minGlslVersion}`);
+            if (ov.requiredProfile) parts.push(`profile=${ov.requiredProfile}`);
+            if (ov.compileMode) parts.push(`mode=${ov.compileMode}`);
+            console.log(`  - ${name}: ${parts.join(', ') || 'custom'}${ov.reason ? ` (${ov.reason})` : ''}`);
+        }
+    }
+    const presetModPolicies = (cfg.programPresets || []).filter((p) => p.omitVersion || p.injectedGlslVersion || p.minGlslVersion || p.requiredProfile || p.compileMode);
+    if (presetModPolicies.length > 0) {
+        console.log(`Mod Preset GLSL Policies   :`);
+        for (const p of presetModPolicies) {
+            const parts = [];
+            if (p.omitVersion) parts.push(`omit #version${p.injectedGlslVersion ? ` (mod injects ${p.injectedGlslVersion})` : ''}`);
+            if (p.minGlslVersion) parts.push(`min ${p.minGlslVersion}`);
+            if (p.requiredProfile) parts.push(`profile=${p.requiredProfile}`);
+            if (p.compileMode) parts.push(`mode=${p.compileMode}`);
+            console.log(`  - ${p.name} (/${p.match}/): ${parts.join(', ')}`);
         }
     }
     process.exit(0);
@@ -152,9 +302,6 @@ if (!fs.existsSync(configPath)) {
 
 const configJson = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 configJson.glslVersion = audit.target;
-if (configJson.stageOverrides?.gbuffers_line?.glslVersion) {
-    configJson.stageOverrides.gbuffers_line.glslVersion = `${Math.max(audit.targetParsed.number, 330)} core`;
-}
 fs.writeFileSync(configPath, JSON.stringify(configJson, null, 2), 'utf8');
 console.log(`\n[WRITE] ${path.relative(cfg.rootDir, configPath).replace(/\\/g, '/')} -> glslVersion = "${audit.target}"`);
 
