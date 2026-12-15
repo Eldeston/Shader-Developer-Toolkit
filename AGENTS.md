@@ -14,7 +14,7 @@
 
 ## Documentation Map
 - `README.md` — Entry point, Quick Start, license, and attribution.
-- `.docs/ARCHITECTURE.md`, `DASHBOARD.md`, `CLI.md` — Pack layouts, server, and command workflows.
+- `.docs/ARCHITECTURE.md`, `MIGRATION.md`, `DASHBOARD.md`, `CLI.md` — Pack layouts, SDV migration, server, and command workflows.
 - `.docs/GLSL_SPEC.md`, `TRANSLATING.md`, `SETUP.md` — GLSL migration, localization, and toolkit installation/skills.
 
 ## Architecture

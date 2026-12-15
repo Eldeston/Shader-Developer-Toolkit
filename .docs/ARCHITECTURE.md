@@ -1,7 +1,7 @@
 # Shaderpack Architecture & Configuration
 
 **Scope**: Macro-powered `wrapper-main` vs `flat` layouts, `pack.config.json` schema, resolution order, and read-only compatibility detection  
-**Related Docs**: [CLI.md](CLI.md) | [GLSL_SPEC.md](GLSL_SPEC.md) | [SETUP.md](SETUP.md)
+**Related Docs**: [MIGRATION.md](MIGRATION.md) | [CLI.md](CLI.md) | [GLSL_SPEC.md](GLSL_SPEC.md) | [SETUP.md](SETUP.md)
 
 ---
 
@@ -71,5 +71,5 @@ shaders/
 |---|---|---|
 | **`compatible`** | `shaders/main/`, `world*/world.glsl`, `lib/dimension/worldResolver.glsl`, and `shaders.properties` present | Full toolkit unlocked; Dashboard setup banner stays hidden once `pack.config.json` exists |
 | **`uninitialized`** | Empty folder (no `shaders/` directory) | Dashboard shows a one-click **New Shaderpack Setup** banner (`init-pack.mjs --scaffold`) |
-| **`partial`** | Standard `flat` pack, non-SDV multi-dimension pack (`world*/` without `main/` + `worldResolver.glsl`), external Gradle/Kotlin build pipeline, missing `lib/settings.glsl`, or missing `screen =` blocks | Dashboard and CLI display a clear compatibility notice listing **Safe to use** tools (Validation, Menu Editor, Translator, GLSL Spec auditor, Block/Entity IDs, Release) vs **Not applicable** SDV generators (`sync-worlds.mjs`, `sync-dim-options.mjs`); `validate-pack.mjs` skips SDV wrapper-byte-parity checks to avoid false errors |
+| **`partial`** | Standard `flat` pack, non-SDV multi-dimension pack (`world*/` without `main/` + `worldResolver.glsl`), external Gradle/Kotlin build pipeline, missing `lib/settings.glsl`, or missing `screen =` blocks | Dashboard defaults to **General Shader Tools** only (hiding SDV-Architecture tools behind an explicit opt-in toggle) and links directly to [MIGRATION.md](MIGRATION.md); `validate-pack.mjs` skips SDV wrapper-byte-parity checks to avoid false errors |
 | **`incompatible`** | Non-Iris format (e.g., Bedrock RenderDragon `manifest.json` / `materials/`, or `shaders/` containing no `.vsh`/`.fsh`/`.csh` stages) | Dashboard and CLI flag an incompatible pack error without modifying any files |

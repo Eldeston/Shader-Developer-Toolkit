@@ -9,7 +9,8 @@ Zero-dependency, **pack-agnostic Node.js** toolkit and browser studio for buildi
 | Document | Description |
 |---|---|
 | [ARCHITECTURE.md](.docs/ARCHITECTURE.md) | Macro-powered `wrapper-main` vs `flat` layouts, `pack.config.json`, resolver macros, and compatibility detection |
-| [DASHBOARD.md](.docs/DASHBOARD.md) | Live verification server (`dev-server.mjs`), 4 browser workspaces, drag-and-drop Menu Editor, and HTTP/SSE API |
+| [MIGRATION.md](.docs/MIGRATION.md) | Step-by-step guide for migrating a flat or custom multi-world Iris shaderpack to SDV's `wrapper-main` architecture |
+| [DASHBOARD.md](.docs/DASHBOARD.md) | Live verification server (`dev-server.mjs`), 4 browser workspaces, General vs SDV tools, built-in Docs viewer, and HTTP/SSE API |
 | [CLI.md](.docs/CLI.md) | Complete CLI cookbook for all 13 scripts, option formula generators, `1`–`3` column Iris screens, and workflows |
 | [GLSL_SPEC.md](.docs/GLSL_SPEC.md) | GLSL specification manager (`set-glsl.mjs`), per-program GLSL overrides, stage parity, and breaking-change audits |
 | [TRANSLATING.md](.docs/TRANSLATING.md) | Step-by-step Translator Guide: browser Translator workspace, Overworld patching, `§` colors, and `.i`/`.b` subversions |
@@ -44,8 +45,8 @@ node tools/dev-server.mjs
   - `menus/` — `create-option.mjs`, `edit-option.mjs`, `manage-screens.mjs`
   - `dimensions/` — `sync-worlds.mjs`, `sync-dim-options.mjs`
   - `localization/` — `sync-lang.mjs`
-  - `lib/` — Shared zero-dependency internals (`pack-config.mjs`, `glsl-spec.mjs`, `glsl-validator.mjs`, `option-utils.mjs`, `mc-format.mjs`)
-- **8-Suite Offline Validator**: Checks `#include`s, `#if/#endif` balance, linked-stage `#version` counterpart parity & per-program policies, native OpenGL `glslangValidator` compilation & cross-stage linking (`-l`) with world0-authoritative property swapping + optional `--glsl-matrix` sweeps (including Voxy `460 core` harnesses and mod snippets), dimension wrappers, per-dimension options, disjoint block/entity IDs, buffer contracts, `1`–`3` column `cols × 8` menu screens + BFS reachability, `en_US.lang` parity/stale keys/full `§[0-9a-fk-or]` format validation, and `.docs/` links + SVG. Live dashboard compiler checks remain opt-in to keep file-watch scans responsive.
+  - `lib/` — Shared zero-dependency internals (`pack-config.mjs`, `glsl-spec.mjs`, `glsl-validator.mjs`, `gl-driver.mjs`, `glsl-quirks.mjs`, `validator-log.mjs`, `option-utils.mjs`, `mc-format.mjs`)
+- **9-Suite Offline Validator**: Checks `#include`s, `#if/#endif` balance, linked-stage `#version` counterpart parity & per-program policies, native OpenGL GLSL compilation & cross-stage linking (`glslangValidator` with automatic built-in Windows GPU OpenGL driver `glCompileShader` fallback, world0-authoritative property swapping, content-hash caching, reverse include dep-graph, and optional `--glsl-matrix` sweeps including Voxy `460 core` and Colorwheel snippets), cross-vendor driver quirks (`pack:quirks` for Apple Silicon, macOS, AMD, Intel, NVIDIA, Mesa), dimension wrappers, per-dimension options, disjoint block/entity IDs, buffer contracts, `1`–`3` column `cols × 8` menu screens + BFS reachability, `en_US.lang` parity/stale keys/full `§[0-9a-fk-or]` format validation, `.docs/` links + SVG, and rolling `tools/.logs/validator.log` retention. Native GLSL compilation (Suite 8) runs **by default** in an independent async lane in the dashboard (`--no-glsl-compile` to opt out).
 
 ## License & Attribution
 

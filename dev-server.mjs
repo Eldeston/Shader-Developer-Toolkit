@@ -1347,7 +1347,39 @@ function renderDashboardHtml() {
   .hist-item { border-top: 1px solid var(--border); padding: 8px 0; font-size: 0.8rem; }
   .hist-item:first-child { border-top: 0; padding-top: 0; }
   .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
-  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; align-items: center; }
+  .tool-groups { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .tool-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 11px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+  .tool-group-lbl { font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-right: 3px; }
+  .sdv-tag { font-size: 0.64rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 5px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent); vertical-align: middle; margin-left: 4px; }
+  .doc-link { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; font-size: 0.74rem; font-weight: 600; color: var(--accent); background: var(--accent-soft); border: 1px solid transparent; border-radius: 999px; cursor: pointer; text-decoration: none; white-space: nowrap; }
+  .doc-link:hover { border-color: var(--accent); background: var(--surface); }
+  .doc-link.hdr-doc { padding: 5px 12px; font-size: 0.82rem; border-radius: 7px; border-color: var(--accent); }
+  .arch-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; margin-bottom: 12px; background: var(--warn-bg); border: 1px solid var(--warn); border-radius: 9px; font-size: 0.82rem; }
+  .docs-backdrop { position: fixed; inset: 0; z-index: 90; background: rgba(10, 14, 24, 0.58); display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .docs-backdrop.hidden { display: none; }
+  .docs-dialog { width: min(1040px, 100%); height: min(84vh, 820px); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,0.35); display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+  @media (max-width: 780px) { .docs-dialog { grid-template-columns: 1fr; grid-template-rows: auto auto minmax(0, 1fr); } }
+  .docs-head { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 16px; border-bottom: 1px solid var(--border); background: var(--code-bg); }
+  .docs-nav { padding: 10px; border-right: 1px solid var(--border); overflow-y: auto; display: flex; flex-direction: column; gap: 4px; background: var(--bg); }
+  .docs-nav-btn { width: 100%; text-align: left; padding: 7px 10px; font-size: 0.81rem; font-weight: 500; background: transparent; border: 1px solid transparent; border-radius: 7px; color: var(--text); }
+  .docs-nav-btn:hover { background: var(--surface); border-color: var(--border); }
+  .docs-nav-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .docs-body { padding: 18px 24px; overflow-y: auto; line-height: 1.6; font-size: 0.88rem; }
+  .docs-body h1 { font-size: 1.35rem; margin: 0 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  .docs-body h2 { font-size: 1.08rem; margin: 20px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+  .docs-body h3 { font-size: 0.96rem; margin: 14px 0 6px; }
+  .docs-body p { margin: 8px 0; }
+  .docs-body ul, .docs-body ol { margin: 6px 0 10px 20px; padding: 0; }
+  .docs-body li { margin: 3px 0; }
+  .docs-body code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.82em; padding: 1px 5px; background: var(--code-bg); border: 1px solid var(--border); border-radius: 4px; }
+  .docs-body pre { margin: 10px 0; padding: 11px 13px; background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; font-size: 0.8rem; line-height: 1.45; }
+  .docs-body pre code { padding: 0; border: 0; background: transparent; }
+  .docs-body table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 0.82rem; }
+  .docs-body th, .docs-body td { text-align: left; padding: 6px 8px; border: 1px solid var(--border); vertical-align: top; }
+  .docs-body th { background: var(--code-bg); font-weight: 600; }
+  .docs-body a { color: var(--accent); text-decoration: underline; cursor: pointer; }
+  .docs-body hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
   .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin-top: 10px; }
   .field { display: flex; flex-direction: column; gap: 3px; font-size: 0.78rem; color: var(--muted); }
   .field input, .field select { width: 100%; }
@@ -1536,17 +1568,19 @@ function renderDashboardHtml() {
       <div id="metaLine" class="meta">Waiting for scan...</div>
     </div>
     <div class="header-actions">
-      <button id="pauseBtn">Pause Scan</button>
-      <button id="advToggleBtn">Scan Controls</button>
-      <button id="rescanBtn">Re-scan</button>
+      <button id="openDocsBtn" class="doc-link hdr-doc" title="Browse offline toolkit documentation &amp; migration guide">? Docs</button>
+      <button id="pauseBtn" title="Pause or resume automatic file-watch scanning">Pause Scan</button>
+      <button id="advToggleBtn" title="Configure active validator suites, GLSL compiler backend, and log retention">Scan Controls</button>
+      <button id="rescanBtn" title="Run all enabled validation suites right now">Re-scan</button>
     </div>
   </div>
   <nav class="top-nav" aria-label="Primary views">
     <div class="top-nav-inner">
-      <button class="viewBtn active" data-view="diag">Dashboard</button>
-      <button class="viewBtn" data-view="menus">Menu &amp; Settings</button>
-      <button class="viewBtn" data-view="lang">Translator</button>
-      <button class="viewBtn" data-view="tools">Other Tools</button>
+      <button class="viewBtn active" data-view="diag" title="Pack health, 9-suite validator, live scan history, and rolling validator.log">Dashboard</button>
+      <button class="viewBtn" data-view="menus" title="Drag-and-drop Iris menu layout editor, screens, and global/dimension option generators">Menu &amp; Options</button>
+      <button class="viewBtn" data-view="lang" title="Localization editor with live Minecraft § color preview and interactive Iris menu preview">Translator</button>
+      <button class="viewBtn" data-view="tools" title="GLSL spec manager, Block/Entity IDs, Release packaging, and SDV architecture tools">Tools</button>
+      <span id="archModePill" class="pill skipped" style="margin-left:auto;align-self:center;font-size:0.71rem" title="Detected shaderpack architecture mode — click to open Architecture &amp; Migration docs">Detecting layout...</span>
     </div>
   </nav>
 </header>
@@ -1554,41 +1588,41 @@ function renderDashboardHtml() {
 <section id="advDrawer" class="adv-drawer hidden">
   <div class="adv-inner">
     <div class="sec-head" style="flex-wrap:wrap;gap:8px">
-      <span class="sec-title">Advanced Scan Controls (Manual Editor Mode)</span>
+      <span class="sec-title">Advanced Scan Controls <button type="button" class="doc-link" onclick="openDoc('DASHBOARD.md')">? Guide</button></span>
       <div class="controls">
-        <label style="font-size:0.82rem;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="advPauseChk"> Pause all auto-scanning</label>
-        <label style="font-size:0.82rem;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="advAutoFixChk"> Auto-fix safe issues on save (EOF newlines &amp; wrapper parity)</label>
-        <button id="runAutoFixBtn" class="applyBtn">Run Safe Auto-Fix Now</button>
+        <label style="font-size:0.82rem;display:inline-flex;align-items:center;gap:5px;cursor:pointer" title="Temporarily pause watcher scans while refactoring multiple files"><input type="checkbox" id="advPauseChk"> Pause auto-scanning</label>
+        <label style="font-size:0.82rem;display:inline-flex;align-items:center;gap:5px;cursor:pointer" title="Automatically trim trailing EOF newlines and sync identical world wrappers on save"><input type="checkbox" id="advAutoFixChk"> Auto-fix safe issues on save</label>
+        <button id="runAutoFixBtn" class="applyBtn" title="Trim trailing EOF newlines in .md/.lang/.svg and mirror identical world wrappers">Run Safe Auto-Fix Now</button>
       </div>
     </div>
     <div class="area-grid">
-      <strong style="color:var(--muted)">Active scan areas:</strong>
-      <button type="button" id="areasAllBtn" class="area-run-btn">All</button>
-      <button type="button" id="areasNoneBtn" class="area-run-btn">None</button>
-      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="includes" checked> 1. Includes &amp; GLSL</label><button type="button" class="area-run-btn runOneBtn" data-check="includes" title="Run only this validator now">&#9654;</button></span>
-      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="worlds" checked> 2. World Wrappers</label><button type="button" class="area-run-btn runOneBtn" data-check="worlds" title="Run only this validator now">&#9654;</button></span>
-      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="dimOptions" checked> 3. Dim Options</label><button type="button" class="area-run-btn runOneBtn" data-check="dimOptions" title="Run only this validator now">&#9654;</button></span>
-      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="ids" checked> 4. Block/Entity IDs</label><button type="button" class="area-run-btn runOneBtn" data-check="ids" title="Run only this validator now">&#9654;</button></span>
-      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="contracts" checked> 5. Pipeline &amp; 2x8 Menus</label><button type="button" class="area-run-btn runOneBtn" data-check="contracts" title="Run only this validator now">&#9654;</button></span>
-      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="lang" checked> 6. en_US.lang &amp; Stale Keys</label><button type="button" class="area-run-btn runOneBtn" data-check="lang" title="Run only this validator now">&#9654;</button></span>
-      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="docs" checked> 7. Docs &amp; SVG</label><button type="button" class="area-run-btn runOneBtn" data-check="docs" title="Run only this validator now">&#9654;</button></span>
-      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="quirks" checked> 9. Driver Quirks</label><button type="button" class="area-run-btn runOneBtn" data-check="quirks" title="Run only Driver Quirks validator now">&#9654;</button></span>
-      <span class="area-chip"><label><input type="checkbox" class="areaChk" value="glslCompile" checked> 8. GLSL Compiler</label><button type="button" class="area-run-btn runOneBtn" data-check="glslCompile" title="Run only GLSL Compiler now">&#9654;</button></span>
+      <strong style="color:var(--muted)">Validator suites:</strong>
+      <button type="button" id="areasAllBtn" class="area-run-btn" title="Enable all applicable validator suites">All</button>
+      <button type="button" id="areasNoneBtn" class="area-run-btn" title="Uncheck all validator suites">None</button>
+      <span class="area-chip" title="Suite 1 (General): Checks #include paths, #if/#endif balance, and linked-stage #version parity"><label><input type="checkbox" class="areaChk" value="includes" checked> 1. Includes &amp; GLSL</label><button type="button" class="area-run-btn runOneBtn" data-check="includes" title="Run Suite 1 now">&#9654;</button></span>
+      <span class="area-chip" data-sdv-only="1" title="Suite 2 (SDV Architecture): Checks world*/ wrapper byte parity and dimension.properties"><label><input type="checkbox" class="areaChk" value="worlds" checked> 2. World Wrappers <span class="sdv-tag">SDV</span></label><button type="button" class="area-run-btn runOneBtn" data-check="worlds" title="Run Suite 2 now">&#9654;</button></span>
+      <span class="area-chip" data-sdv-only="1" title="Suite 3 (SDV Architecture): Checks per-dimension world.glsl option parity against worldResolver.glsl"><label><input type="checkbox" class="areaChk" value="dimOptions" checked> 3. Dim Options <span class="sdv-tag">SDV</span></label><button type="button" class="area-run-btn runOneBtn" data-check="dimOptions" title="Run Suite 3 now">&#9654;</button></span>
+      <span class="area-chip" title="Suite 4 (General): Checks unique block/entity IDs (<= 32767), no overlap, and tag rules"><label><input type="checkbox" class="areaChk" value="ids" checked> 4. Block &amp; Entity IDs</label><button type="button" class="area-run-btn runOneBtn" data-check="ids" title="Run Suite 4 now">&#9654;</button></span>
+      <span class="area-chip" title="Suite 5 (General): Checks buffer contracts, composite enable groups, and Iris cols x 8 screen limits"><label><input type="checkbox" class="areaChk" value="contracts" checked> 5. Pipeline &amp; Menus</label><button type="button" class="area-run-btn runOneBtn" data-check="contracts" title="Run Suite 5 now">&#9654;</button></span>
+      <span class="area-chip" title="Suite 6 (General): Checks en_US.lang key parity, stale keys, and full Minecraft § formatting rules"><label><input type="checkbox" class="areaChk" value="lang" checked> 6. Localization</label><button type="button" class="area-run-btn runOneBtn" data-check="lang" title="Run Suite 6 now">&#9654;</button></span>
+      <span class="area-chip" title="Suite 7 (General): Checks documentation relative links, #anchors, headers, and SVG validity"><label><input type="checkbox" class="areaChk" value="docs" checked> 7. Docs &amp; SVG</label><button type="button" class="area-run-btn runOneBtn" data-check="docs" title="Run Suite 7 now">&#9654;</button></span>
+      <span class="area-chip" title="Suite 8 (General): Native OpenGL GLSL compilation &amp; cross-stage linking via glslang or GPU OpenGL driver"><label><input type="checkbox" class="areaChk" value="glslCompile" checked> 8. GLSL Compiler</label><button type="button" class="area-run-btn runOneBtn" data-check="glslCompile" title="Run Suite 8 now">&#9654;</button></span>
+      <span class="area-chip" title="Suite 9 (General): Static cross-vendor compiler quirk checks (Apple Silicon, macOS, AMD, Intel, NVIDIA, Mesa)"><label><input type="checkbox" class="areaChk" value="quirks" checked> 9. Driver Quirks</label><button type="button" class="area-run-btn runOneBtn" data-check="quirks" title="Run Suite 9 now">&#9654;</button></span>
     </div>
     <div class="area-grid" style="margin-top:8px">
       <strong style="color:var(--muted)">GLSL &amp; Log options:</strong>
-      <label style="display:inline-flex;align-items:center;gap:6px">GLSL backend
+      <label style="display:inline-flex;align-items:center;gap:6px" title="Auto uses glslangValidator when found in tools/.bin/ or PATH, falling back to your Windows GPU OpenGL driver">GLSL backend
         <select id="advGlslBackendSelect" style="padding:2px 6px">
           <option value="auto">Auto (glslang &rarr; GPU driver)</option>
           <option value="glslang">glslangValidator (strict)</option>
           <option value="driver">GPU OpenGL Driver (glCompileShader)</option>
         </select>
       </label>
-      <label><input type="checkbox" id="advGlslMatrixChk"> GLSL macro matrix (--glsl-matrix)</label>
-      <label><input type="checkbox" id="advGlslAllWorldsChk"> Compile all world wrappers (--glsl-all-worlds)</label>
-      <label style="display:inline-flex;align-items:center;gap:6px">Log file max scans <input type="number" id="advLogMaxInput" min="0" max="500" value="1" style="width:68px;padding:2px 6px"> <span style="color:var(--muted);font-size:0.76rem">(0 = off)</span></label>
+      <label title="Compile additional macro combinations defined in pack.config.json (e.g. no-shadows, distant-horizons, voxy, labpbr)"><input type="checkbox" id="advGlslMatrixChk"> Macro matrix (--glsl-matrix)</label>
+      <label title="Compile every world*/ wrapper directly instead of deduplicating identical world flag profiles"><input type="checkbox" id="advGlslAllWorldsChk"> All world wrappers (--glsl-all-worlds)</label>
+      <label style="display:inline-flex;align-items:center;gap:6px" title="Number of recent scans retained in tools/.logs/validator.log (0 disables log writing)">Log max scans <input type="number" id="advLogMaxInput" min="0" max="500" value="1" style="width:68px;padding:2px 6px"> <span style="color:var(--muted);font-size:0.76rem">(0 = off)</span></label>
     </div>
-    <div id="advNote" class="meta">Tip: Pause scanning or uncheck specific areas while refactoring files manually in your text editor. Auto-correction is strictly OFF unless enabled above.</div>
+    <div id="advNote" class="meta">Tip: Each suite can be run independently with &#9654; even while GLSL compilation is running. Auto-fix is strictly OFF unless enabled above. <button type="button" class="doc-link" style="margin-left:6px" onclick="openDoc('CLI.md')">? CLI Reference</button></div>
   </div>
 </section>
 
@@ -1655,20 +1689,37 @@ function renderDashboardHtml() {
 
 <main id="toolsView" class="tools-grid hidden">
   <section>
-    <div class="tabs">
-      <button class="toolTab active" data-tab="programs">Programs</button>
-      <button class="toolTab" data-tab="glsl">GLSL Spec</button>
-      <button class="toolTab" data-tab="dimensions">Dimensions</button>
-      <button class="toolTab" data-tab="ids">Block &amp; Entity IDs</button>
-      <button class="toolTab" data-tab="release">Release &amp; Audits</button>
+    <div id="toolsArchNotice" class="arch-notice hidden">
+      <div><strong>General Tools Mode:</strong> This pack does not use SDV's <span class="mono">wrapper-main</span> + <span class="mono">worldResolver.glsl</span> architecture, so SDV-specific generators (Programs, Dimensions) are hidden by default.</div>
+      <div class="controls">
+        <button type="button" class="doc-link" onclick="openDoc('MIGRATION.md')">? Migration Guide</button>
+        <label style="font-size:0.78rem;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="showSdvToolsChk"> Show SDV Tools anyway</label>
+      </div>
+    </div>
+    <div class="tool-groups">
+      <div class="tool-group" aria-label="General Shader Tools">
+        <span class="tool-group-lbl" title="Works on any Java Edition Iris shaderpack">General</span>
+        <button class="toolTab active" data-tab="glsl" title="Audit or change global and per-program GLSL specifications (set-glsl.mjs)">GLSL Spec</button>
+        <button class="toolTab" data-tab="ids" title="Inspect, shift, insert, or safely delete block/entity IDs (shift-ids.mjs)">Block &amp; Entity IDs</button>
+        <button class="toolTab" data-tab="release" title="Package a clean release .zip and run read-only audits (package-release.mjs)">Release &amp; Audits</button>
+      </div>
+      <div id="sdvToolGroup" class="tool-group" aria-label="SDV Architecture Tools">
+        <span class="tool-group-lbl" title="Requires SDV's wrapper-main + world.glsl + worldResolver.glsl architecture">SDV Architecture</span>
+        <button class="toolTab" data-tab="programs" title="Scaffold wrapper + main programs, shift numbered passes, and mirror across worlds">Programs</button>
+        <button class="toolTab" data-tab="dimensions" title="Add, renumber, or delete world*/ dimension folders and screens (sync-worlds.mjs)">Dimensions</button>
+        <button type="button" class="doc-link" onclick="openDoc('MIGRATION.md')" title="Read how to migrate a flat or custom pack to SDV's wrapper-main architecture">? Migration</button>
+      </div>
     </div>
 
-    <!-- PROGRAMS TAB -->
-    <div id="tab-programs" class="toolPanel">
+    <!-- PROGRAMS TAB (SDV ARCHITECTURE) -->
+    <div id="tab-programs" class="toolPanel hidden">
       <div class="card">
         <div class="sec-head" style="margin-bottom:4px">
-          <span class="sec-title">Scaffold Any Program (<span class="mono">create-program.mjs</span>)</span>
-          <span id="cpGlslBadge" class="pill pass">GLSL 330 compatibility</span>
+          <span class="sec-title">Scaffold Program (<span class="mono">create-program.mjs</span>) <span class="sdv-tag">SDV</span></span>
+          <div class="controls">
+            <span id="cpGlslBadge" class="pill pass">GLSL 330 compatibility</span>
+            <button type="button" class="doc-link" onclick="openDoc('CLI.md')">? Guide</button>
+          </div>
         </div>
         <div id="cpGlslHint" class="sec-sum">Program stages are limited to the pack's active GLSL specification (change in GLSL Spec tab).</div>
         <div class="ui-micro-label"><span>Program Identity &amp; Stages</span><span>Editable inputs</span></div>
@@ -1695,13 +1746,16 @@ function renderDashboardHtml() {
           </div>
         </details>
         <div class="btn-row">
-          <button onclick="execCreateProgram(false)">Dry Run</button>
-          <button class="applyBtn" onclick="execCreateProgram(true)">Apply</button>
+          <button onclick="execCreateProgram(false)">Preview (Dry Run)</button>
+          <button class="applyBtn" onclick="execCreateProgram(true)">Apply Changes</button>
         </div>
       </div>
 
       <div class="card">
-        <div class="sec-title">Shift / Insert Numbered Passes (<span class="mono">shift-programs.mjs</span>)</div>
+        <div class="sec-head" style="margin-bottom:4px">
+          <span class="sec-title">Shift / Insert Numbered Passes (<span class="mono">shift-programs.mjs</span>) <span class="sdv-tag">SDV</span></span>
+          <button type="button" class="doc-link" onclick="openDoc('CLI.md')">? Guide</button>
+        </div>
         <div class="ui-micro-label"><span>Target Stage &amp; Shift Range</span></div>
         <div class="form-grid" style="margin-top:0">
           <label class="field">Stage<select id="sp-stage"><option>composite</option><option>deferred</option><option>prepare</option><option>begin</option><option>setup</option><option>shadowcomp</option></select></label>
@@ -1720,30 +1774,36 @@ function renderDashboardHtml() {
           </div>
         </details>
         <div class="btn-row">
-          <button onclick="execShiftPrograms(false)">Dry Run</button>
-          <button class="applyBtn" onclick="execShiftPrograms(true)">Apply</button>
+          <button onclick="execShiftPrograms(false)">Preview (Dry Run)</button>
+          <button class="applyBtn" onclick="execShiftPrograms(true)">Apply Changes</button>
         </div>
       </div>
 
       <div class="card">
-        <div class="sec-title">Promote / Mirror Program Across Worlds (<span class="mono">sync-worlds.mjs</span>)</div>
+        <div class="sec-head" style="margin-bottom:4px">
+          <span class="sec-title">Promote / Mirror Program Across Worlds (<span class="mono">sync-worlds.mjs</span>) <span class="sdv-tag">SDV</span></span>
+          <button type="button" class="doc-link" onclick="openDoc('ARCHITECTURE.md')">? Guide</button>
+        </div>
         <div class="form-grid">
           <label class="field">Program Name (blank = --mirror)<input id="pm-name" placeholder="composite15 or blank"></label>
           <label class="field">Source World (--from)<input id="pm-from" value="world0"></label>
         </div>
         <div class="btn-row">
-          <button onclick="execPromote(false)">Dry Run</button>
-          <button class="applyBtn" onclick="execPromote(true)">Apply</button>
+          <button onclick="execPromote(false)">Preview (Dry Run)</button>
+          <button class="applyBtn" onclick="execPromote(true)">Apply Changes</button>
         </div>
       </div>
     </div>
 
-    <!-- GLSL SPEC TAB -->
-    <div id="tab-glsl" class="toolPanel hidden">
+    <!-- GLSL SPEC TAB (GENERAL) -->
+    <div id="tab-glsl" class="toolPanel">
       <div class="card">
         <div class="sec-head" style="margin-bottom:6px">
           <span class="sec-title">Active GLSL Specification</span>
-          <span id="glslCurBadge" class="pill pass">Loading...</span>
+          <div class="controls">
+            <span id="glslCurBadge" class="pill pass">Loading...</span>
+            <button type="button" class="doc-link" onclick="openDoc('GLSL_SPEC.md')">? GLSL Guide</button>
+          </div>
         </div>
         <div class="sec-sum">Controls which shader stages can be scaffolded in Programs and audits breaking code hazards before changing versions. Shader logic is never auto-rewritten — breaking guards are reported so you can migrate manually.</div>
         <div class="ui-micro-label"><span>Allowed Shader Stages on Active Spec (Read-Only)</span></div>
@@ -1838,10 +1898,13 @@ function renderDashboardHtml() {
       </div>
     </div>
 
-    <!-- DIMENSIONS TAB -->
+    <!-- DIMENSIONS TAB (SDV ARCHITECTURE) -->
     <div id="tab-dimensions" class="toolPanel hidden">
       <div class="card">
-        <div class="sec-title">Add / Promote Dimension (<span class="mono">sync-worlds.mjs --add-dimension</span>)</div>
+        <div class="sec-head" style="margin-bottom:4px">
+          <span class="sec-title">Add / Promote Dimension (<span class="mono">sync-worlds.mjs --add-dimension</span>) <span class="sdv-tag">SDV</span></span>
+          <button type="button" class="doc-link" onclick="openDoc('MIGRATION.md')">? Guide</button>
+        </div>
         <div class="ui-micro-label"><span>Dimension Folder &amp; Mapping</span></div>
         <div class="form-grid" style="margin-top:0">
           <label class="field">Folder (e.g. world2 / world-6)<input id="ad-folder" placeholder="world2"></label>
@@ -1859,40 +1922,43 @@ function renderDashboardHtml() {
           </div>
         </details>
         <div class="btn-row">
-          <button onclick="execAddDim(false)">Dry Run</button>
-          <button class="applyBtn" onclick="execAddDim(true)">Apply</button>
+          <button onclick="execAddDim(false)">Preview (Dry Run)</button>
+          <button class="applyBtn" onclick="execAddDim(true)">Apply Changes</button>
         </div>
       </div>
 
       <div class="card">
-        <div class="sec-title">Move / Renumber Dimension (<span class="mono">sync-worlds.mjs --move-dimension</span>)</div>
+        <div class="sec-title">Move / Renumber Dimension (<span class="mono">sync-worlds.mjs --move-dimension</span>) <span class="sdv-tag">SDV</span></div>
         <div class="form-grid">
           <label class="field">Source Folder<input id="md-old" placeholder="world2"></label>
           <label class="field">Target Folder (--to)<input id="md-new" placeholder="world-2"></label>
         </div>
         <div class="btn-row">
-          <button onclick="execMoveDim(false)">Dry Run</button>
-          <button class="applyBtn" onclick="execMoveDim(true)">Apply</button>
+          <button onclick="execMoveDim(false)">Preview (Dry Run)</button>
+          <button class="applyBtn" onclick="execMoveDim(true)">Apply Changes</button>
         </div>
       </div>
 
       <div class="card">
-        <div class="sec-title">Delete Dimension (<span class="mono">sync-worlds.mjs --delete-dimension</span>)</div>
+        <div class="sec-title">Delete Dimension (<span class="mono">sync-worlds.mjs --delete-dimension</span>) <span class="sdv-tag">SDV</span></div>
         <div class="form-grid">
           <label class="field">Target Folder<input id="dd-folder" placeholder="world2"></label>
           <label class="field">Reassign Dim IDs To (optional)<input id="dd-reassign" placeholder="world-1"></label>
         </div>
         <div class="btn-row">
-          <button onclick="execDeleteDim(false)">Dry Run</button>
+          <button onclick="execDeleteDim(false)">Preview (Dry Run)</button>
           <button class="dangerBtn" onclick="execDeleteDim(true)">Apply Delete</button>
         </div>
       </div>
     </div>
 
-    <!-- BLOCK / ENTITY IDS TAB -->
+    <!-- BLOCK / ENTITY IDS TAB (GENERAL) -->
     <div id="tab-ids" class="toolPanel hidden">
       <div class="card">
-        <div class="sec-title">Inspect / Find Gap (<span class="mono">shift-ids.mjs</span>)</div>
+        <div class="sec-head" style="margin-bottom:4px">
+          <span class="sec-title">Inspect / Find Gap (<span class="mono">shift-ids.mjs</span>)</span>
+          <button type="button" class="doc-link" onclick="openDoc('CLI.md')">? Guide</button>
+        </div>
         <div class="ui-micro-label"><span>Properties File &amp; Search Range</span></div>
         <div class="form-grid" style="margin-top:0">
           <label class="field">Type<select id="id-type"><option value="block">block.properties</option><option value="entity">entity.properties</option></select></label>
@@ -1920,8 +1986,8 @@ function renderDashboardHtml() {
           </div>
         </details>
         <div class="btn-row">
-          <button onclick="execIdShift(false)">Dry Run</button>
-          <button class="applyBtn" onclick="execIdShift(true)">Apply</button>
+          <button onclick="execIdShift(false)">Preview (Dry Run)</button>
+          <button class="applyBtn" onclick="execIdShift(true)">Apply Changes</button>
         </div>
       </div>
 
@@ -1935,16 +2001,19 @@ function renderDashboardHtml() {
           <label><input type="checkbox" id="id-delforce"> Force delete even if referenced in GLSL (--force)</label>
         </div>
         <div class="btn-row">
-          <button onclick="execIdDelete(false)">Dry Run</button>
+          <button onclick="execIdDelete(false)">Preview (Dry Run)</button>
           <button class="dangerBtn" onclick="execIdDelete(true)">Apply Delete</button>
         </div>
       </div>
     </div>
 
-    <!-- RELEASE & AUDITS TAB -->
+    <!-- RELEASE & AUDITS TAB (GENERAL) -->
     <div id="tab-release" class="toolPanel hidden">
       <div class="card">
-        <div class="sec-title">Build Publishable Release (<span class="mono">package-release.mjs</span>)</div>
+        <div class="sec-head" style="margin-bottom:4px">
+          <span class="sec-title">Build Publishable Release (<span class="mono">package-release.mjs</span>)</span>
+          <button type="button" class="doc-link" onclick="openDoc('CLI.md')">? Guide</button>
+        </div>
         <div class="sec-sum">Creates a clean release .zip (excludes dev tools &amp; .docs; rewrites doc links to GitHub URLs).</div>
         <div class="ui-micro-label"><span>Archive Naming</span></div>
         <div class="form-grid" style="margin-top:0">
@@ -1952,19 +2021,19 @@ function renderDashboardHtml() {
           <label class="field">Version Tag (blank = omit)<input id="rel-version" value="${escAttr(relMeta.version)}" placeholder="v1.0.0"></label>
         </div>
         <div class="btn-row">
-          <button onclick="execPackageRelease(false)">Preview Release .zip</button>
+          <button onclick="execPackageRelease(false)">Preview (Dry Run)</button>
           <button class="applyBtn" onclick="execPackageRelease(true)">Build Release .zip</button>
         </div>
       </div>
 
       <div class="card">
         <div class="sec-title">Read-Only Pack Audits</div>
-        <div class="sec-sum">Inspect wrapper parity, per-dimension options, and registered program presets without touching disk.</div>
+        <div class="sec-sum">Run non-destructive validation and inspect registered program presets without touching disk.</div>
         <div class="btn-row">
-          <button onclick="runTool('dimensions/sync-dim-options.mjs',['--audit'])">Audit Dim Options</button>
-          <button onclick="runTool('dimensions/sync-worlds.mjs',['--check'])">Check Wrapper Parity</button>
-          <button onclick="runTool('pipeline/create-program.mjs',['--list-presets'])">List Program Presets</button>
           <button onclick="runTool('pack/validate-pack.mjs',[])">Run Full Validator</button>
+          <button onclick="runTool('pipeline/create-program.mjs',['--list-presets'])">List Program Presets</button>
+          <button data-sdv-only="1" onclick="runTool('dimensions/sync-dim-options.mjs',['--audit'])" title="SDV Architecture: audits per-dimension world.glsl option parity">Audit Dim Options <span class="sdv-tag">SDV</span></button>
+          <button data-sdv-only="1" onclick="runTool('dimensions/sync-worlds.mjs',['--check'])" title="SDV Architecture: verifies world*/ wrapper parity against reference world">Check Wrapper Parity <span class="sdv-tag">SDV</span></button>
         </div>
       </div>
     </div>
@@ -2010,7 +2079,10 @@ function renderDashboardHtml() {
           <span class="sec-title">Locale Overview &amp; Batch Tools</span>
           <span id="trOverviewMeta" class="meta">Loading statistics...</span>
         </div>
-        <button type="button" id="trRefreshStatsBtn" style="padding:3px 9px;font-size:0.76rem">Refresh</button>
+        <div class="controls">
+          <button type="button" class="doc-link" onclick="event.stopPropagation();openDoc('TRANSLATING.md')">? Translator Guide</button>
+          <button type="button" id="trRefreshStatsBtn" style="padding:3px 9px;font-size:0.76rem">Refresh</button>
+        </div>
       </summary>
       <div class="fold-card-body">
         <table class="tr-stats-tbl">
@@ -2024,9 +2096,9 @@ function renderDashboardHtml() {
           <div class="btn-row" style="margin-top:0">
             <button type="button" onclick="runLangUtil(['--audit-source'])">Audit en_US Stale Keys</button>
             <button type="button" onclick="runLangUtil(['--check', val('trLocaleSelect') || 'all', '--list-missing', '--list-obsolete'])">Audit Selected Locale</button>
-            <button type="button" onclick="runLangUtil(['--sync', val('trLocaleSelect')], false)">Dry-Run Sync</button>
+            <button type="button" onclick="runLangUtil(['--sync', val('trLocaleSelect')], false)">Preview Sync (Dry Run)</button>
             <button type="button" class="applyBtn" onclick="runLangUtil(['--sync', val('trLocaleSelect'), '--apply'], true)">Apply Sync</button>
-            <button type="button" onclick="runLangUtil(['--auto-upgrade', val('trLocaleSelect')], false)">Dry-Run Auto-Upgrade</button>
+            <button type="button" onclick="runLangUtil(['--auto-upgrade', val('trLocaleSelect')], false)">Preview Auto-Upgrade (Dry Run)</button>
             <button type="button" class="applyBtn" onclick="runLangUtil(['--auto-upgrade', val('trLocaleSelect'), '--apply'], true)">Apply Auto-Upgrade</button>
             <label style="font-size:0.78rem;color:var(--muted);display:inline-flex;align-items:center;gap:5px;margin-left:auto"><input type="checkbox" id="trBumpVer"> Force bump format on save</label>
           </div>
@@ -2130,6 +2202,7 @@ function renderDashboardHtml() {
           <div class="controls" style="font-size:0.8rem">
             <select id="mbScreenSelect" title="Jump to any screen" style="max-width:250px"></select>
             <span id="mbSlotPill" class="pill pass">0 / 16</span>
+            <button type="button" class="doc-link" onclick="openDoc('DASHBOARD.md')">? Menu Guide</button>
           </div>
         </div>
         <div class="mb-subbar">
@@ -2159,8 +2232,8 @@ function renderDashboardHtml() {
             <button type="button" id="mbAddTokBtn">+ Add Slot</button>
             <button type="button" id="mbAddEmptyBtn">+ &lt;empty&gt;</button>
             <span style="margin-left:auto" class="controls">
-              <button type="button" id="mbDryLayoutBtn">Dry Run Layout</button>
-              <button type="button" id="mbSaveLayoutBtn" class="applyBtn" disabled>Apply Layout</button>
+              <button type="button" id="mbDryLayoutBtn" title="Preview shaders.properties changes without writing to disk">Preview (Dry Run)</button>
+              <button type="button" id="mbSaveLayoutBtn" class="applyBtn" disabled title="Write rearranged slots to shaders.properties">Apply Layout</button>
               <button type="button" id="mbDiscardLayoutBtn" disabled>Discard</button>
             </span>
           </div>
@@ -2180,10 +2253,10 @@ function renderDashboardHtml() {
 
   <aside>
     <div class="tabs" style="margin-bottom:10px">
-      <button type="button" class="mbTab active" data-mbtab="screens">Screens</button>
-      <button type="button" class="mbTab" data-mbtab="value">Edit Item</button>
-      <button type="button" class="mbTab" data-mbtab="global">Global Setting</button>
-      <button type="button" class="mbTab" data-mbtab="dim">Dim Option</button>
+      <button type="button" class="mbTab active" data-mbtab="screens" title="Create, move, or delete Iris menu screens (General)">Screens</button>
+      <button type="button" class="mbTab" data-mbtab="value" title="Edit an existing option's defaults, values, label, or tooltip (General)">Edit Option</button>
+      <button type="button" class="mbTab" data-mbtab="global" title="Create a new global shader option in settings.glsl (General)">Global Option</button>
+      <button type="button" class="mbTab" data-mbtab="dim" data-sdv-only="1" title="SDV Architecture: create a new per-dimension option across all world*/world.glsl files">Dim Option <span class="sdv-tag">SDV</span></button>
     </div>
 
     <!-- INSPECTOR: EDIT EXISTING OPTION OR SCREEN -->
@@ -2306,8 +2379,8 @@ function renderDashboardHtml() {
           <label class="field">Destination Screen<select id="mb-mv-to"></select></label>
         </div>
         <div class="btn-row">
-          <button type="button" onclick="execMoveMenuItem(false)">Dry Run</button>
-          <button type="button" class="applyBtn" onclick="execMoveMenuItem(true)">Apply Move</button>
+          <button type="button" onclick="execMoveMenuItem(false)">Preview (Dry Run)</button>
+          <button type="button" class="applyBtn" onclick="execMoveMenuItem(true)">Apply Changes</button>
         </div>
       </div>
 
@@ -2320,16 +2393,19 @@ function renderDashboardHtml() {
           <label><input type="checkbox" id="mb-del-force"> Force delete if non-empty (--force)</label>
         </div>
         <div class="btn-row">
-          <button type="button" onclick="execDeleteScreen(false)">Dry Run</button>
+          <button type="button" onclick="execDeleteScreen(false)">Preview (Dry Run)</button>
           <button type="button" class="dangerBtn" onclick="execDeleteScreen(true)">Apply Delete</button>
         </div>
       </div>
     </div>
 
-    <!-- INSPECTOR: GLOBAL SETTING -->
+    <!-- INSPECTOR: GLOBAL OPTION -->
     <div id="mb-panel-global" class="mbPanel hidden">
       <div class="card">
-        <div class="sec-title">Create Global Setting (<span class="mono">create-option.mjs</span>)</div>
+        <div class="sec-head" style="margin-bottom:4px">
+          <span class="sec-title">Create Global Option (<span class="mono">create-option.mjs</span>)</span>
+          <button type="button" class="doc-link" onclick="openDoc('CLI.md')">? Guide</button>
+        </div>
         <div class="sec-sum">Adds #define/const to settings.glsl, wires it onto the target screen (+ optional slider), and adds en_US.lang keys.</div>
         <div class="ui-micro-label"><span>Identity &amp; Values (GLSL + shaders.properties)</span></div>
         <div class="form-grid" style="grid-template-columns:1fr 1fr;margin-top:0">
@@ -2374,8 +2450,8 @@ function renderDashboardHtml() {
           </div>
         </details>
         <div class="btn-row">
-          <button type="button" onclick="execCreateGlobalOption(false)">Dry Run</button>
-          <button type="button" class="applyBtn" onclick="execCreateGlobalOption(true)">Apply</button>
+          <button type="button" onclick="execCreateGlobalOption(false)">Preview (Dry Run)</button>
+          <button type="button" class="applyBtn" onclick="execCreateGlobalOption(true)">Apply Changes</button>
         </div>
       </div>
     </div>
@@ -2425,8 +2501,8 @@ function renderDashboardHtml() {
           </div>
         </details>
         <div class="btn-row">
-          <button type="button" onclick="execCreateDimOption(false)">Dry Run</button>
-          <button type="button" class="applyBtn" onclick="execCreateDimOption(true)">Apply</button>
+          <button type="button" onclick="execCreateDimOption(false)">Preview (Dry Run)</button>
+          <button type="button" class="applyBtn" onclick="execCreateDimOption(true)">Apply Changes</button>
         </div>
       </div>
     </div>
@@ -2437,10 +2513,25 @@ function renderDashboardHtml() {
         <span id="mbCmdBadge" class="pill pass">IDLE</span>
       </div>
       <div class="ui-micro-label"><span>CLI Dry-Run / Apply Output (Read-Only)</span><span>Not editable</span></div>
-      <pre id="mbOutput" class="console" style="max-height:200px;margin-top:0">Ready. Select any screen or setting action above (all actions default to Dry Run).</pre>
+      <pre id="mbOutput" class="console" style="max-height:200px;margin-top:0">Ready. Select any screen or option action above (all actions default to Preview / Dry Run).</pre>
     </div>
   </aside>
 </main>
+
+<!-- BUILT-IN OFFLINE DOCS READER MODAL -->
+<div id="docsModal" class="docs-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="docsModalTitle">
+  <div class="docs-dialog">
+    <div class="docs-head">
+      <div class="controls">
+        <strong id="docsModalTitle">Toolkit Documentation</strong>
+        <span id="docsModalPath" class="mono" style="font-size:0.75rem;color:var(--muted)"></span>
+      </div>
+      <button type="button" id="closeDocsBtn" title="Close documentation viewer (Esc)">Close &times;</button>
+    </div>
+    <nav id="docsNavList" class="docs-nav" aria-label="Toolkit guides"></nav>
+    <article id="docsBody" class="docs-body"><p class="meta">Loading documentation...</p></article>
+  </div>
+</div>
 
 <script>
 let state = null;
@@ -2765,10 +2856,216 @@ async function loadGlslSpecInfo() {
 
 let packSetupInfo = null;
 let packSetupDismissed = false;
+let forceShowSdvTools = false;
+let nonSdvSuitesAdjusted = false;
+let docsCatalog = [];
+let activeDocFile = '';
+
+function renderInlineMd(text) {
+  let out = esc(text);
+  out = out.replace(/\`([^\`]+)\`/g, '<code>$1</code>');
+  out = out.replace(/\\*\\*([^*]+)\\*\\*/g, '<strong>$1</strong>');
+  out = out.replace(/\\*([^*]+)\\*/g, '<em>$1</em>');
+  out = out.replace(/\\[([^\\]]+)\\]\\(([^)]+)\\)/g, (_m, label, href) => {
+    const clean = href.replace(/^\\.\\//, '').replace(/^\\.docs\\//, '');
+    const mdMatch = clean.match(/^([A-Za-z0-9_.-]+\\.md)(?:#([A-Za-z0-9_-]+))?$/);
+    if (mdMatch) {
+      return '<a href="#" onclick="openDoc(\\'' + esc(mdMatch[1]) + '\\',\\'' + esc(mdMatch[2] || '') + '\\');return false">' + label + '</a>';
+    }
+    if (href.startsWith('#')) {
+      return '<a href="#" onclick="scrollDocAnchor(\\'' + esc(href.slice(1)) + '\\');return false">' + label + '</a>';
+    }
+    return '<a href="' + esc(href) + '" target="_blank" rel="noopener">' + label + '</a>';
+  });
+  return out;
+}
+
+function slugDocHeading(text) {
+  return String(text || '').toLowerCase().replace(/\`/g, '').replace(/[^a-z0-9\\s-]/g, '').trim().replace(/\\s+/g, '-');
+}
+
+function renderDocMarkdown(md) {
+  const lines = String(md || '').replace(/\\r\\n/g, '\\n').split('\\n');
+  const html = [];
+  let inCode = false, codeBuf = [];
+  let inList = null;
+  let tableRows = [];
+
+  const flushList = () => { if (inList) { html.push('</' + inList + '>'); inList = null; } };
+  const flushTable = () => {
+    if (!tableRows.length) return;
+    const rows = tableRows.map((r) => r.replace(/^\\|/, '').replace(/\\|$/, '').split('|').map((c) => c.trim()));
+    html.push('<table><thead><tr>' + rows[0].map((c) => '<th>' + renderInlineMd(c) + '</th>').join('') + '</tr></thead><tbody>');
+    for (let i = 2; i < rows.length; i++) {
+      html.push('<tr>' + rows[i].map((c) => '<td>' + renderInlineMd(c) + '</td>').join('') + '</tr>');
+    }
+    html.push('</tbody></table>');
+    tableRows = [];
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim().startsWith('\`\`\`')) {
+      flushList(); flushTable();
+      if (inCode) {
+        html.push('<pre><code>' + esc(codeBuf.join('\\n')) + '</code></pre>');
+        codeBuf = []; inCode = false;
+      } else { inCode = true; }
+      continue;
+    }
+    if (inCode) { codeBuf.push(line); continue; }
+    if (/^\\s*\\|.*\\|\\s*$/.test(line)) {
+      flushList();
+      tableRows.push(line.trim());
+      continue;
+    } else if (tableRows.length) {
+      flushTable();
+    }
+    if (/^\\s*---+$/.test(line)) { flushList(); html.push('<hr>'); continue; }
+    const hm = line.match(/^(#{1,3})\\s+(.+)$/);
+    if (hm) {
+      flushList();
+      const lvl = hm[1].length;
+      const slug = slugDocHeading(hm[2]);
+      html.push('<h' + lvl + ' id="doc-' + esc(slug) + '">' + renderInlineMd(hm[2]) + '</h' + lvl + '>');
+      continue;
+    }
+    const ulm = line.match(/^\\s*[-*]\\s+(.+)$/);
+    if (ulm) {
+      if (inList !== 'ul') { flushList(); inList = 'ul'; html.push('<ul>'); }
+      html.push('<li>' + renderInlineMd(ulm[1]) + '</li>');
+      continue;
+    }
+    const olm = line.match(/^\\s*\\d+\\.\\s+(.+)$/);
+    if (olm) {
+      if (inList !== 'ol') { flushList(); inList = 'ol'; html.push('<ol>'); }
+      html.push('<li>' + renderInlineMd(olm[1]) + '</li>');
+      continue;
+    }
+    flushList();
+    if (line.trim() === '') continue;
+    html.push('<p>' + renderInlineMd(line) + '</p>');
+  }
+  if (inCode) html.push('<pre><code>' + esc(codeBuf.join('\\n')) + '</code></pre>');
+  flushList(); flushTable();
+  return html.join('\\n');
+}
+
+function scrollDocAnchor(anchor) {
+  if (!anchor) return;
+  const target = document.getElementById('doc-' + slugDocHeading(anchor));
+  if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function openDoc(file = 'DASHBOARD.md', anchor = '') {
+  const modal = document.getElementById('docsModal');
+  const nav = document.getElementById('docsNavList');
+  const body = document.getElementById('docsBody');
+  const titleEl = document.getElementById('docsModalTitle');
+  const pathEl = document.getElementById('docsModalPath');
+  if (!modal) return;
+  modal.classList.remove('hidden');
+  if (!docsCatalog.length) {
+    try {
+      const r = await fetch('/api/docs');
+      if (r.ok) {
+        const d = await r.json();
+        docsCatalog = d.docs || [];
+      }
+    } catch { /* ignore */ }
+  }
+  activeDocFile = file || (docsCatalog[0]?.file || 'DASHBOARD.md');
+  if (nav) {
+    nav.innerHTML = docsCatalog.map((d) =>
+      '<button type="button" class="docs-nav-btn' + (d.file === activeDocFile ? ' active' : '') + '" onclick="openDoc(\\'' + esc(d.file) + '\\')">' + esc(d.label) + '</button>'
+    ).join('');
+  }
+  if (body) body.innerHTML = '<p class="meta">Loading ' + esc(activeDocFile) + '...</p>';
+  try {
+    const r = await fetch('/api/docs?file=' + encodeURIComponent(activeDocFile));
+    const d = await r.json();
+    if (!r.ok || d.error) {
+      if (body) body.innerHTML = '<p style="color:var(--fail)">' + esc(d.error || 'Could not load document') + '</p>';
+      return;
+    }
+    if (titleEl) titleEl.textContent = d.label || activeDocFile;
+    if (pathEl) pathEl.textContent = d.relPath || '';
+    if (body) {
+      body.innerHTML = renderDocMarkdown(d.content || '');
+      body.scrollTop = 0;
+      if (anchor) setTimeout(() => scrollDocAnchor(anchor), 30);
+    }
+  } catch (e) {
+    if (body) body.innerHTML = '<p style="color:var(--fail)">' + esc(String(e)) + '</p>';
+  }
+}
+
+function closeDocs() {
+  document.getElementById('docsModal')?.classList.add('hidden');
+}
+
+function applyArchitectureToolMode() {
+  const info = packSetupInfo;
+  if (!info) return;
+  const isSdv = Boolean(info.usesSdvWrapperMain);
+  const showSdv = isSdv || forceShowSdvTools;
+
+  const pill = document.getElementById('archModePill');
+  if (pill) {
+    pill.style.cursor = 'pointer';
+    if (isSdv) {
+      pill.className = 'pill pass';
+      pill.textContent = 'SDV Architecture';
+      pill.title = 'Detected SDV wrapper-main + worldResolver.glsl layout — General & SDV tools active. Click to read Architecture docs.';
+      pill.onclick = () => openDoc('ARCHITECTURE.md');
+    } else if (info.status === 'uninitialized') {
+      pill.className = 'pill warn';
+      pill.textContent = 'Uninitialized';
+      pill.title = 'No shaders/ directory found yet. Click for setup & migration docs.';
+      pill.onclick = () => openDoc('SETUP.md');
+    } else {
+      pill.className = 'pill warn';
+      pill.textContent = forceShowSdvTools ? 'General + SDV (Override)' : 'General Tools Only';
+      pill.title = 'Non-SDV layout detected — defaulting to General Shader Tools. Click to read the SDV Migration Guide.';
+      pill.onclick = () => openDoc('MIGRATION.md');
+    }
+  }
+
+  const notice = document.getElementById('toolsArchNotice');
+  if (notice) notice.classList.toggle('hidden', isSdv || info.status === 'uninitialized');
+
+  const sdvGroup = document.getElementById('sdvToolGroup');
+  if (sdvGroup) sdvGroup.classList.toggle('hidden', !showSdv);
+
+  document.querySelectorAll('[data-sdv-only="1"]').forEach((el) => {
+    el.classList.toggle('hidden', !showSdv);
+  });
+
+  // If SDV tools are hidden and an SDV tab is currently active, fall back cleanly to General defaults
+  if (!showSdv) {
+    const activeTool = document.querySelector('.toolTab.active');
+    if (activeTool && (activeTool.dataset.tab === 'programs' || activeTool.dataset.tab === 'dimensions')) {
+      document.querySelector('.toolTab[data-tab="glsl"]')?.click();
+    }
+    const activeMb = document.querySelector('.mbTab.active');
+    if (activeMb && activeMb.dataset.mbtab === 'dim') {
+      document.querySelector('.mbTab[data-mbtab="screens"]')?.click();
+    }
+    // On non-SDV packs, uncheck SDV-specific validator suites once by default so scans focus on General suites
+    if (!isSdv && !nonSdvSuitesAdjusted) {
+      nonSdvSuitesAdjusted = true;
+      ['worlds', 'dimOptions'].forEach((k) => {
+        const chkEl = document.querySelector('.areaChk[value="' + k + '"]');
+        if (chkEl && chkEl.checked) chkEl.checked = false;
+      });
+    }
+  }
+}
 
 function renderPackSetupBanner() {
   const el = document.getElementById('dashSetupBanner');
   if (!el || !packSetupInfo) return;
+  applyArchitectureToolMode();
   const info = packSetupInfo;
   const needsSetup = !info.hasShaders || !info.hasConfig;
   const hasCompatWarn = info.status === 'incompatible' || info.status === 'partial';
@@ -2824,9 +3121,13 @@ function renderPackSetupBanner() {
     }
     if (hasCompatWarn && (info.compatibleFeatures?.length || info.incompatibleFeatures?.length)) {
       html += '<div class="meta" style="margin-top:8px;flex-direction:column;gap:4px">';
-      if (info.compatibleFeatures?.length) html += '<div><strong>Safe to use:</strong> ' + esc(info.compatibleFeatures.join(' · ')) + '</div>';
-      if (info.incompatibleFeatures?.length) html += '<div><strong>Not applicable / avoid:</strong> ' + esc(info.incompatibleFeatures.join(' · ')) + '</div>';
+      if (info.compatibleFeatures?.length) html += '<div><strong>Active (General Shader Tools):</strong> ' + esc(info.compatibleFeatures.join(' · ')) + '</div>';
+      if (info.incompatibleFeatures?.length) html += '<div><strong>Hidden by default (SDV Architecture):</strong> ' + esc(info.incompatibleFeatures.join(' · ')) + '</div>';
       html += '</div>';
+      html += '<div class="btn-row" style="margin-top:8px">' +
+        '<button type="button" class="doc-link" onclick="openDoc(\\'MIGRATION.md\\')">? How to Migrate to SDV Architecture &rarr;</button>' +
+        '<button type="button" class="doc-link" onclick="openDoc(\\'ARCHITECTURE.md\\')">? Architecture Overview</button>' +
+      '</div>';
     }
     if (info.hasShaders && !info.hasConfig && info.status !== 'incompatible') {
       html += '<div class="checks"><label><input type="checkbox" id="setup-skills"> Also install toolkit AI agent skills into <span class="mono">.agents/skills/</span></label></div>' +
@@ -3185,8 +3486,10 @@ function render() {
       ...errs.map((i) => fmtIssue('err', 'ERROR', i)),
       ...warns.map((i) => fmtIssue('warn', 'WARN', i)),
     ].join('');
-    return '<div class="card" data-sec-card="' + esc(sec.id || '') + '">' +
-      '<div class="sec-head"><span class="sec-title">' + esc(sec.title) + '</span>' +
+    const isSdvSec = sec.id === 'worlds' || sec.id === 'dimOptions';
+    const sdvBadge = isSdvSec ? ' <span class="sdv-tag" title="Requires SDV wrapper-main + worldResolver.glsl architecture">SDV</span>' : '';
+    return '<div class="card" data-sec-card="' + esc(sec.id || '') + '"' + (isSdvSec ? ' data-sdv-only="1"' : '') + '>' +
+      '<div class="sec-head"><span class="sec-title">' + esc(sec.title) + sdvBadge + '</span>' +
       '<div style="display:inline-flex;align-items:center;gap:6px">' +
       (sec.id && sec.id !== 'fatal' ? '<button type="button" class="area-run-btn secRunBtn" onclick="runSingleCheck(' + JSON.stringify(sec.id).replace(/"/g, '&quot;') + ')" title="Run only this validator now">&#9654; Run</button>' : '') +
       '<span class="pill ' + pillCls + ' secStatusPill" data-base-cls="' + pillCls + '" data-base-txt="' + esc(pillTxt) + '">' + pillTxt + '</span></div></div>' +
@@ -3195,6 +3498,7 @@ function render() {
       '</div>';
   }).join('');
   document.getElementById('sectionsCol').innerHTML = secHtml;
+  applyArchitectureToolMode();
 
   const histHtml = (state.history || []).map((h) => {
     const c = !h.ok ? 'fail' : (h.warningCount > 0 ? 'warn' : 'pass');
@@ -5432,6 +5736,18 @@ document.getElementById('runAutoFixBtn').addEventListener('click', async () => {
     ? 'Auto-fixed: ' + d.fixed.join('; ')
     : 'Safe Auto-Fix: nothing needed fixing.';
 });
+document.getElementById('openDocsBtn')?.addEventListener('click', () => openDoc('DASHBOARD.md'));
+document.getElementById('closeDocsBtn')?.addEventListener('click', closeDocs);
+document.getElementById('docsModal')?.addEventListener('click', (e) => {
+  if (e.target && e.target.id === 'docsModal') closeDocs();
+});
+document.getElementById('showSdvToolsChk')?.addEventListener('change', (e) => {
+  forceShowSdvTools = Boolean(e.target.checked);
+  applyArchitectureToolMode();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !document.getElementById('docsModal')?.classList.contains('hidden')) closeDocs();
+});
 document.querySelectorAll('.toolTab').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.toolTab').forEach((b) => b.classList.remove('active'));
@@ -5711,6 +6027,40 @@ if (!NO_HTTP) {
         if (url.pathname === '/api/pack-setup' && req.method === 'GET') {
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
             res.end(JSON.stringify(inspectPackArchitecture(ROOT)));
+            return;
+        }
+        if (url.pathname === '/api/docs' && req.method === 'GET') {
+            const DOC_CATALOG = [
+                { file: 'DASHBOARD.md', label: 'Dashboard & Studio', absPath: path.join(TOOL_DIR, '.docs', 'DASHBOARD.md') },
+                { file: 'ARCHITECTURE.md', label: 'Architecture & Config', absPath: path.join(TOOL_DIR, '.docs', 'ARCHITECTURE.md') },
+                { file: 'MIGRATION.md', label: 'SDV Migration Guide', absPath: path.join(TOOL_DIR, '.docs', 'MIGRATION.md') },
+                { file: 'CLI.md', label: 'CLI Cookbook', absPath: path.join(TOOL_DIR, '.docs', 'CLI.md') },
+                { file: 'GLSL_SPEC.md', label: 'GLSL Spec & Validator', absPath: path.join(TOOL_DIR, '.docs', 'GLSL_SPEC.md') },
+                { file: 'TRANSLATING.md', label: 'Translator Guide', absPath: path.join(TOOL_DIR, '.docs', 'TRANSLATING.md') },
+                { file: 'SETUP.md', label: 'Install & Setup', absPath: path.join(TOOL_DIR, '.docs', 'SETUP.md') },
+                { file: 'README.md', label: 'Toolkit Overview', absPath: path.join(TOOL_DIR, 'README.md') },
+            ].filter((d) => fs.existsSync(d.absPath));
+            const reqFile = String(url.searchParams.get('file') || '').trim();
+            if (!reqFile) {
+                res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({ ok: true, docs: DOC_CATALOG.map(({ file, label }) => ({ file, label })) }));
+                return;
+            }
+            const entry = DOC_CATALOG.find((d) => d.file.toLowerCase() === reqFile.toLowerCase());
+            if (!entry) {
+                res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ error: `Document "${reqFile}" not found.` }));
+                return;
+            }
+            const content = fs.readFileSync(entry.absPath, 'utf8');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({
+                ok: true,
+                file: entry.file,
+                label: entry.label,
+                relPath: path.relative(ROOT, entry.absPath).replace(/\\/g, '/'),
+                content,
+            }));
             return;
         }
         if (url.pathname === '/api/option-detail' && req.method === 'GET') {
